@@ -614,7 +614,7 @@ class MessageRepository @Inject constructor(
             return AppResult.Success(Unit)
         }
         // Lectio/extension: __Page + READMESSAGE_<normalizedId> + folders
-        postListPageEvent(
+        val result = postListPageEvent(
             folderId = thread.folderId,
             eventArgument = MessagePostbackFields.readMessageArg(thread.normalizedId),
             fallbackTargets = MessagePostbackFields.markReadTargets,
@@ -623,7 +623,7 @@ class MessageRepository @Inject constructor(
         // Drop list HTML that still encodes unread so a later non-force load
         // cannot resurrect the badge/row styling before Ulæst is refreshed.
         invalidateListCaches(thread.folderId)
-        return AppResult.Success(Unit)
+        return result
     }
 
     suspend fun markUnread(thread: MessageThread): AppResult<Unit> {
@@ -633,14 +633,14 @@ class MessageRepository @Inject constructor(
             return AppResult.Success(Unit)
         }
         // Lectio/extension: __Page + UNREADMESSAGE_<normalizedId> + folders
-        postListPageEvent(
+        val result = postListPageEvent(
             folderId = thread.folderId,
             eventArgument = MessagePostbackFields.unreadMessageArg(thread.normalizedId),
             fallbackTargets = MessagePostbackFields.markUnreadTargets,
             threadId = thread.normalizedId,
         )
         invalidateListCaches(thread.folderId)
-        return AppResult.Success(Unit)
+        return result
     }
 
     private fun invalidateListCaches(folderId: String) {
@@ -658,13 +658,14 @@ class MessageRepository @Inject constructor(
             return AppResult.Success(Unit)
         }
         // Flutter: HIDEMESSAGE_<normalizedId>
-        postListPageEvent(
+        val result = postListPageEvent(
             folderId = thread.folderId,
             eventArgument = MessagePostbackFields.hideMessageArg(thread.normalizedId),
             fallbackTargets = MessagePostbackFields.deleteTargets,
             threadId = thread.normalizedId,
         )
-        return AppResult.Success(Unit)
+        if (result is AppResult.Success) invalidateListCaches(thread.folderId)
+        return result
     }
 
     /** Toggle flag (demo mutates list; live best-effort postback). */
@@ -676,19 +677,23 @@ class MessageRepository @Inject constructor(
         }
         val next = !thread.flagged
         // iOS: FLAGMESSAGE_<id>
-        postListPageEvent(
+        return postListPageEvent(
             folderId = thread.folderId,
             eventArgument = MessagePostbackFields.flagMessageArg(thread.normalizedId),
             fallbackTargets = MessagePostbackFields.flagTargets,
             threadId = thread.normalizedId,
             extra = mapOf("flag" to if (next) "1" else "0"),
-        )
-        return AppResult.Success(thread.copy(flagged = next))
+        ).map { thread.copy(flagged = next) }
     }
 
     /**
-     * Best-effort list-page action (read/flag/delete). Prefer iOS EVENTARGUMENT path;
-     * fall back to legacy button names if the postback fails.
+     * List-page action (read/flag/delete). Prefer iOS EVENTARGUMENT path; fall back to
+     * legacy button names if the postback fails.
+     *
+     * Returns [AppResult.Success] only when Lectio answered a postback with a normal
+     * (non-error) page; otherwise the failure, so callers don't pretend the action
+     * happened. Lectio's response doesn't echo the change, so this is the strongest
+     * confirmation available without re-parsing the list.
      */
     private suspend fun postListPageEvent(
         folderId: String,
@@ -696,19 +701,37 @@ class MessageRepository @Inject constructor(
         fallbackTargets: List<String>,
         threadId: String,
         extra: Map<String, String> = emptyMap(),
-    ) {
-        when (postBeskederListPageBack(folderId, eventArgument, extra)) {
-            is AppResult.Success -> return
-            is AppResult.Failure -> { /* try legacy targets */ }
-        }
+    ): AppResult<Unit> {
+        val primary = postBeskederListPageBack(folderId, eventArgument, extra)
+        if (primary is AppResult.Success) return AppResult.Success(Unit)
+        var lastFailure = primary as AppResult.Failure
+        // Session/network problems won't be fixed by another target.
+        if (lastFailure.error.isTerminalForPostback()) return lastFailure
         val postPath = folderListPostPath(folderId)
         val fallbackExtra = mapOf("threadid" to threadId) + extra + mapOf(
             MessagePostbackFields.FOLDERS_FIELD to folderId,
         )
-        for (target in fallbackTargets) {
-            if (client.postback(postPath, target, fallbackExtra) is AppResult.Success) break
+        // Legacy button names: only post to ones the live page actually has. Posting an
+        // unknown target just re-renders the page, which used to count as "success".
+        val seed = when (val page = client.get(postPath)) {
+            is AppResult.Failure -> return page
+            is AppResult.Success -> page.data.body
         }
+        for (target in fallbackTargets.filter { seed.contains(it) }) {
+            when (val res = client.postback(postPath, target, fallbackExtra)) {
+                is AppResult.Success -> {
+                    if (!isLectioErrorPage(res.data.body)) return AppResult.Success(Unit)
+                    lastFailure = AppResult.Failure(AppError.Unknown("Lectio afviste handlingen"))
+                }
+                is AppResult.Failure -> lastFailure = res
+            }
+        }
+        return lastFailure
     }
+
+    private fun AppError.isTerminalForPostback(): Boolean =
+        this is AppError.SessionExpired || this is AppError.Unauthorized ||
+            this is AppError.Offline || this is AppError.RobotDetection
 
     /**
      * Multi-step Lectio compose (iOS `sendNewMessage` / extension `sendMessageViaIframe`):

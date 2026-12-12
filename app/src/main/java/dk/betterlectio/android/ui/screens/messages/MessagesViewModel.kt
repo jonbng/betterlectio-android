@@ -576,8 +576,10 @@ class MessagesViewModel @Inject constructor(
 
     fun markThreadRead(thread: MessageThread, fromDetail: Boolean = false) {
         viewModelScope.launch {
-            repository.markRead(thread)
-            applyUnreadLocally(threadId = thread.id, unread = false)
+            // Only reflect the change locally when Lectio accepted it.
+            if (repository.markRead(thread) is AppResult.Success) {
+                applyUnreadLocally(threadId = thread.id, unread = false)
+            }
             repository.refreshUnreadBadge()
             if (fromDetail) {
                 openThread(thread.copy(unread = false))
@@ -587,8 +589,9 @@ class MessagesViewModel @Inject constructor(
 
     fun markThreadUnread(thread: MessageThread) {
         viewModelScope.launch {
-            repository.markUnread(thread)
-            applyUnreadLocally(threadId = thread.id, unread = true)
+            if (repository.markUnread(thread) is AppResult.Success) {
+                applyUnreadLocally(threadId = thread.id, unread = true)
+            }
             repository.refreshUnreadBadge()
         }
     }
@@ -613,7 +616,8 @@ class MessagesViewModel @Inject constructor(
 
     fun deleteThread(thread: MessageThread) {
         viewModelScope.launch {
-            repository.deleteThread(thread)
+            // Keep the thread visible if Lectio didn't confirm the delete.
+            if (repository.deleteThread(thread) is AppResult.Failure) return@launch
             _state.update { s ->
                 s.copy(
                     detail = if (s.detail?.thread?.id == thread.id) null else s.detail,
