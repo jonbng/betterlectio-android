@@ -133,12 +133,30 @@ class LiveLessonNotifier @Inject constructor(
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_PROGRESS)
-            .setRequestPromotedOngoing(true)
+            .also(::requestPromotedOngoing)
             .setWhen(targetMillis)
             .setShowWhen(true)
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
             .addAction(0, context.getString(R.string.live_open_schedule), openScheduleIntent())
+    }
+
+    /**
+     * `setRequestPromotedOngoing` only exists from API 36.1 (Android 16 QPR2); calling it
+     * on a plain API 36 device throws NoSuchMethodError. Older 16 builds read the same
+     * extra, so set it directly there.
+     */
+    @RequiresApi(36)
+    private fun requestPromotedOngoing(builder: Notification.Builder) {
+        if (Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
+            try {
+                builder.setRequestPromotedOngoing(true)
+                return
+            } catch (_: NoSuchMethodError) {
+                // Some OEM 36.x builds report a newer minor SDK without the method.
+            }
+        }
+        builder.extras.putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
     }
 
     private fun buildCompatNotification(projection: LiveLessonBoundary.Projection): Notification {
@@ -233,5 +251,7 @@ class LiveLessonNotifier @Inject constructor(
 
     companion object {
         private const val CHANNEL = "live_lesson"
+        /** Value of `Notification.EXTRA_REQUEST_PROMOTED_ONGOING` (API 36.1). */
+        private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
     }
 }
