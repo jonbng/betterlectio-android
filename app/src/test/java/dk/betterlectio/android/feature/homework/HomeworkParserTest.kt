@@ -10,7 +10,7 @@ class HomeworkParserTest {
         val html = javaClass.classLoader!!
             .getResourceAsStream("lectio/fixtures/homework_list.html")!!
             .bufferedReader().readText()
-        val items = HomeworkParser.parse(html)
+        val items = HomeworkParser.parse(html, reference = java.time.LocalDate.of(2026, 3, 9))
         assertEquals(1, items.size)
         assertTrue(items[0].activityTitle.contains("Matematik"))
         assertEquals("Læs kapitel 4", items[0].note)

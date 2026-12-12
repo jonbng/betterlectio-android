@@ -11,7 +11,8 @@ import org.jsoup.nodes.TextNode
  * Homework overview — iOS [ScheduleParser.parseHomeworkOverview] + Flutter absid ids.
  */
 object HomeworkParser {
-    fun parse(html: String): List<HomeworkItem> {
+    /** @param reference "today" for dates without a year (e.g. "ma 5/1" seen in December). */
+    fun parse(html: String, reference: java.time.LocalDate = java.time.LocalDate.now()): List<HomeworkItem> {
         val doc = Jsoup.parse(html)
         val table = doc.getElementById("s_m_Content_Content_MaterialLektieOverblikGV")
             ?: doc.selectFirst("table[id*=Lektie]")
@@ -26,8 +27,8 @@ object HomeworkParser {
             if (cells.size < 3) return@mapNotNull null
 
             val dateRaw = cells[0].text().trim()
-            val date = LectioDateUtils.parseLectioDate(dateRaw)?.toLocalDate()
-                ?: LectioDateUtils.parseWeekdayPrefixedDate(dateRaw)
+            val date = LectioDateUtils.parseLectioDate(dateRaw, reference = reference)?.toLocalDate()
+                ?: LectioDateUtils.parseWeekdayPrefixedDate(dateRaw, reference = reference)
 
             val activity = cells[1].selectFirst("a.s2skemabrik, a.s2bgbox")
                 ?: row.selectFirst("a.s2skemabrik, a.s2bgbox")

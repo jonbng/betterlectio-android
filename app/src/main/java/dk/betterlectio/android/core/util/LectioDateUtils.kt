@@ -5,8 +5,10 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.time.temporal.WeekFields
 import java.util.Locale
+import kotlin.math.abs
 
 object LectioDateUtils {
     /** Lectio HTML / API parsing stays on a fixed Danish locale (server language). */
@@ -39,21 +41,39 @@ object LectioDateUtils {
      * - `d/M HH:mm`, `d/M`
      * - Weekday-prefixed homework dates: `fr 13/3`, `ma 16/3`
      * - `i dag HH:mm`
+     *
+     * Dates without a year use [defaultYear] when given; otherwise the year that puts
+     * the date nearest to [reference] (so "ma 5/1" seen in December is next January,
+     * and "28/12" seen in January is last December).
      */
-    fun parseLectioDate(raw: String, defaultYear: Int = LocalDate.now().year): LocalDateTime? {
+    fun parseLectioDate(
+        raw: String,
+        defaultYear: Int? = null,
+        reference: LocalDate = LocalDate.now(),
+    ): LocalDateTime? {
         val t = raw.trim()
         if (t.isEmpty()) return null
 
         // Homework overview: "fr 13/3" / "ma 16/3" (iOS parseHomeworkDate, Flutter formatTwo)
-        parseWeekdayPrefixedDate(t, defaultYear)?.let { return it.atStartOfDay() }
+        parseWeekdayPrefixedDate(t, defaultYear, reference)?.let { return it.atStartOfDay() }
+
+        // "d/M H:mm" (no year)
+        Regex("""^(\d{1,2})/(\d{1,2})\s+(\d{1,2}:\d{2})$""").find(t)?.let { m ->
+            val time = parseLocalTime(m.groupValues[3]) ?: return null
+            val date = dateWithoutYear(
+                day = m.groupValues[1].toInt(),
+                month = m.groupValues[2].toInt(),
+                defaultYear = defaultYear,
+                reference = reference,
+            ) ?: return null
+            return LocalDateTime.of(date, time)
+        }
 
         listOf(
             "d/M-yyyy HH:mm",
             "dd-MM-yyyy HH:mm:ss",
             "dd-MM-yyyy HH:mm",
             "d/M-yyyy",
-            "d/M HH:mm",
-            "d/M",
             "HH:mm",
             "H:mm",
         ).forEach { pattern ->
@@ -62,13 +82,9 @@ object LectioDateUtils {
                 return when {
                     pattern.contains("H") && pattern.contains("yyyy") ->
                         LocalDateTime.parse(t, fmt)
-                    pattern.contains("H") && pattern.contains("M") && !pattern.contains("y") ->
-                        LocalDateTime.parse(t, DateTimeFormatter.ofPattern("d/M H:mm", parseLocale))
-                            .withYear(defaultYear)
                     pattern == "HH:mm" || pattern == "H:mm" ->
                         LocalDateTime.of(LocalDate.now(), LocalTime.parse(t, fmt))
-                    pattern.contains("y") -> LocalDate.parse(t, fmt).atStartOfDay()
-                    else -> LocalDate.parse(t, fmt).withYear(defaultYear).atStartOfDay()
+                    else -> LocalDate.parse(t, fmt).atStartOfDay()
                 }
             } catch (_: Exception) {
                 // try next
@@ -84,20 +100,70 @@ object LectioDateUtils {
     }
 
     /**
-     * iOS/Flutter homework date: `"fr 13/3"` or `"ma 16/3"` → day/month in [defaultYear].
+     * iOS/Flutter homework date: `"fr 13/3"` or `"ma 16/3"` → day/month, year from
+     * [defaultYear] or inferred as the one nearest [reference] (see [parseLectioDate]).
      * Also accepts `"13/3"` alone after a weekday token was already stripped.
      */
-    fun parseWeekdayPrefixedDate(raw: String, defaultYear: Int = LocalDate.now().year): LocalDate? {
+    fun parseWeekdayPrefixedDate(
+        raw: String,
+        defaultYear: Int? = null,
+        reference: LocalDate = LocalDate.now(),
+    ): LocalDate? {
         val t = raw.trim()
         if (t.isEmpty()) return null
         // Optional 1–3 letter weekday token, then d/M or d/M-yyyy
         val m = Regex(
-            """^(?:[a-zA-ZæøåÆØÅ]{1,3}\s+)?(\d{1,2})/(\d{1,2})(?:-(\d{4}))?$""",
+            """^(?:([a-zA-ZæøåÆØÅ]{1,3})\s+)?(\d{1,2})/(\d{1,2})(?:-(\d{4}))?$""",
         ).find(t) ?: return null
-        val day = m.groupValues[1].toIntOrNull() ?: return null
-        val month = m.groupValues[2].toIntOrNull() ?: return null
-        val year = m.groupValues[3].toIntOrNull() ?: defaultYear
-        return runCatching { LocalDate.of(year, month, day) }.getOrNull()
+        val day = m.groupValues[2].toIntOrNull() ?: return null
+        val month = m.groupValues[3].toIntOrNull() ?: return null
+        m.groupValues[4].toIntOrNull()?.let { year ->
+            return runCatching { LocalDate.of(year, month, day) }.getOrNull()
+        }
+        return dateWithoutYear(day, month, defaultYear, reference, danishWeekday(m.groupValues[1]))
+    }
+
+    private fun dateWithoutYear(
+        day: Int,
+        month: Int,
+        defaultYear: Int?,
+        reference: LocalDate,
+        weekday: DayOfWeek? = null,
+    ): LocalDate? {
+        if (defaultYear != null) return runCatching { LocalDate.of(defaultYear, month, day) }.getOrNull()
+        return nearestYearDate(day, month, reference, weekday)
+    }
+
+    /**
+     * The date with [day]/[month] nearest to [reference] (previous, same or next year).
+     * A matching [weekday] (from Lectio's "ma 5/1" prefix) wins within half a year.
+     */
+    fun nearestYearDate(
+        day: Int,
+        month: Int,
+        reference: LocalDate,
+        weekday: DayOfWeek? = null,
+    ): LocalDate? {
+        val candidates = (reference.year - 1..reference.year + 1)
+            .mapNotNull { year -> runCatching { LocalDate.of(year, month, day) }.getOrNull() }
+            .sortedBy { abs(ChronoUnit.DAYS.between(reference, it)) }
+        if (weekday != null) {
+            candidates.firstOrNull {
+                it.dayOfWeek == weekday && abs(ChronoUnit.DAYS.between(reference, it)) <= 183
+            }?.let { return it }
+        }
+        return candidates.firstOrNull()
+    }
+
+    private fun danishWeekday(token: String): DayOfWeek? = when (token.lowercase(parseLocale)) {
+        "ma" -> DayOfWeek.MONDAY
+        "ti" -> DayOfWeek.TUESDAY
+        "on" -> DayOfWeek.WEDNESDAY
+        "to" -> DayOfWeek.THURSDAY
+        "fr" -> DayOfWeek.FRIDAY
+        "lø" -> DayOfWeek.SATURDAY
+        "sø" -> DayOfWeek.SUNDAY
+        else -> null
     }
 
     fun parseTimeRange(line: String): Pair<LocalTime, LocalTime>? {
