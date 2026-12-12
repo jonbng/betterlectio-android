@@ -62,7 +62,9 @@ class LectioAuthInterceptorTest {
         val recorded = server.takeRequest()
         val cookie = recorded.getHeader("Cookie")!!
         assertTrue(cookie.contains("ASP.NET_SessionId=session-abc"))
-        assertTrue(cookie.contains("autologinkeyV2=auto-key-value"))
+        // Image loads bypass the serial gate and drop Set-Cookie, so they must never present
+        // the rotating autologin key (Lectio reuse detection).
+        assertFalse(cookie.contains("autologinkeyV2"))
         assertTrue(cookie.contains("isloggedin3=Y"))
         assertEquals(LectioUserAgent.VALUE, recorded.getHeader("User-Agent"))
         assertEquals(LectioUserAgent.REFERER, recorded.getHeader("Referer"))

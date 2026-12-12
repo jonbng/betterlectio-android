@@ -34,8 +34,18 @@ class EncryptedCredentialStore(
     private val prefs: SharedPreferences = createPrefs(context.applicationContext)
 
     override fun saveCredentials(credentials: LectioCredentials, studentId: String) {
-        prefs.edit {
-            putString(credentialsKey(studentId), credentials.seededIsLoggedIn().toJson())
+        // Synchronous commit: Lectio rotates autologinkeyV2 and invalidates the previous
+        // value server-side. With apply() the new value only lives in memory until the async
+        // disk write lands; if the process dies in between (common for background workers)
+        // the next launch replays the old key and Lectio's reuse detector logs us out.
+        val ok = prefs.edit()
+            .putString(credentialsKey(studentId), credentials.seededIsLoggedIn().toJson())
+            .commit()
+        if (!ok) {
+            Timber.e("Credential commit failed — retrying once")
+            prefs.edit()
+                .putString(credentialsKey(studentId), credentials.seededIsLoggedIn().toJson())
+                .commit()
         }
     }
 
@@ -49,11 +59,11 @@ class EncryptedCredentialStore(
     }
 
     override fun deleteCredentials(studentId: String) {
-        prefs.edit { remove(credentialsKey(studentId)) }
+        prefs.edit(commit = true) { remove(credentialsKey(studentId)) }
     }
 
     override fun saveStudent(student: Student) {
-        prefs.edit {
+        prefs.edit(commit = true) {
             putString(KEY_STUDENT, studentToJson(student))
             putString(KEY_ACTIVE_STUDENT_ID, student.studentId)
         }

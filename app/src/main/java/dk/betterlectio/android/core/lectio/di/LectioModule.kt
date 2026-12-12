@@ -72,7 +72,12 @@ object LectioModule {
             .writeTimeout(30, TimeUnit.SECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
-            .retryOnConnectionFailure(true)
+            // No transport-level silent retries: if Lectio already processed a request that
+            // re-established the session (rotating autologinkeyV2) and the connection dropped
+            // before we read the response, an automatic resend presents the consumed key and
+            // trips Lectio's reuse detector. LectioHttpEngine owns retries and re-reads the
+            // credential store before each attempt.
+            .retryOnConnectionFailure(false)
             // Explicitly no cookie jar — we inject Cookie header ourselves.
             .cookieJar(okhttp3.CookieJar.NO_COOKIES)
 
