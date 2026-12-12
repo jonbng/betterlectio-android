@@ -136,6 +136,9 @@ class MessageRepository @Inject constructor(
         eventArgument: String,
         extra: Map<String, String> = emptyMap(),
         priority: FetchPriority = FetchPriority.Important,
+        // Opening a folder/thread changes nothing → safe to re-send on timeout. Actions
+        // (read/flag/delete toggles) must pass false.
+        idempotent: Boolean = true,
     ): AppResult<String> {
         val seedPath = folderListSeedPath(folderId)
         val postPath = folderListPostPath(folderId)
@@ -160,7 +163,7 @@ class MessageRepository @Inject constructor(
         fields["__EVENTTARGET"] = MessagePostbackFields.PAGE_EVENT_TARGET
         fields["__EVENTARGUMENT"] = eventArgument
         fields[MessagePostbackFields.FOLDERS_FIELD] = folderId
-        return when (val post = client.postForm(postPath, fields, priority)) {
+        return when (val post = client.postForm(postPath, fields, priority, idempotent = idempotent)) {
             is AppResult.Failure -> {
                 // Seed GET can already hold usable content (folder list); not for open-thread.
                 if (eventArgument.isEmpty() && !isLectioErrorPage(seedHtml)) {
@@ -286,9 +289,9 @@ class MessageRepository @Inject constructor(
                 val priority = FetchPriority.Important
                 val postPath = folderListPostPath(thread.folderId)
 
-                // Optional attachments before send
+                // Optional attachments before send (the reply itself is not sent yet)
                 when (val attached = attachAll(html, postPath, attachments, priority)) {
-                    is AppResult.Failure -> return attached
+                    is AppResult.Failure -> return attached.beforeSendFailure()
                     is AppResult.Success -> html = attached.data
                 }
 
@@ -347,8 +350,11 @@ class MessageRepository @Inject constructor(
                                 "messages reply response did not look successful (len=%d)",
                                 responseHtml.length,
                             )
+                            // Lectio answered the send but we can't see the reply in the
+                            // response. It may still have landed: the caller must re-read the
+                            // thread before offering a resend.
                             return AppResult.Failure(
-                                AppError.Unknown("Kunne ikke sende svar – prøv igen"),
+                                AppError.WriteOutcomeUnknown("reply_unconfirmed"),
                             )
                         }
                         // Drop stale open-thread cache so the new reply is visible on reload.
@@ -577,8 +583,73 @@ class MessageRepository @Inject constructor(
             ?.take(40)
             .orEmpty()
         if (snippet.isEmpty()) return true
-        return html.contains(snippet)
+        if (html.contains(snippet)) return true
+        // Raw match fails for anything Lectio HTML-escapes (&, <, quotes) or BB-formats;
+        // compare normalized visible text instead.
+        val needle = MessageWriteVerifier.snippet(sentBody)
+        return needle.isNotEmpty() &&
+            MessageWriteVerifier.normalize(org.jsoup.Jsoup.parse(html).text()).contains(needle)
     }
+
+    /**
+     * After a reply whose outcome is unknown (timeout / unconfirmed response): re-open the
+     * thread straight from Lectio — never from cache — and look for the reply.
+     * @param entriesBefore the entries the user saw before sending.
+     */
+    suspend fun verifyReplyLanded(
+        thread: MessageThread,
+        body: String,
+        entriesBefore: List<ThreadEntry>,
+    ): WriteVerification {
+        val student = session.currentStudent ?: return WriteVerification.UNKNOWN
+        if (student.isDemo) return WriteVerification.LANDED
+        val res = postBeskederListPageBack(
+            folderId = thread.folderId,
+            eventArgument = openThreadEventArgument(thread),
+            priority = FetchPriority.Important,
+        )
+        val html = (res as? AppResult.Success)?.data ?: return WriteVerification.UNKNOWN
+        if (!MessageParser.looksLikeThreadDetail(html)) return WriteVerification.UNKNOWN
+        val detail = MessageParser.parseThreadDetail(html, thread)
+        val key = threadCacheKey(student.studentId, thread.normalizedId)
+        cache.remove(key)
+        cache.put(key, html)
+        val landed = MessageWriteVerifier.replyLanded(entriesBefore, detail.entries, body)
+        if (landed) invalidateMessageListCache()
+        return if (landed) WriteVerification.LANDED else WriteVerification.NOT_LANDED
+    }
+
+    /**
+     * After a new message whose outcome is unknown: read "Sendte beskeder" straight from
+     * Lectio and look for a thread with this subject changed since [sendStartedAt].
+     */
+    suspend fun verifyComposeLanded(
+        subject: String,
+        sendStartedAt: java.time.LocalDateTime,
+    ): WriteVerification {
+        val student = session.currentStudent ?: return WriteVerification.UNKNOWN
+        if (student.isDemo) return WriteVerification.LANDED
+        val res = fetchFolderHtml(MessageFolder.SENT.id)
+        val html = (res as? AppResult.Success)?.data ?: return WriteVerification.UNKNOWN
+        if (isLectioErrorPage(html) || !MessageParser.looksLikeThreadList(html)) {
+            return WriteVerification.UNKNOWN
+        }
+        val threads = MessageParser.parseThreadList(html, MessageFolder.SENT.id)
+        val landed = MessageWriteVerifier.composeLanded(threads, subject, sendStartedAt)
+        invalidateMessageListCache()
+        return if (landed) WriteVerification.LANDED else WriteVerification.NOT_LANDED
+    }
+
+    /**
+     * A failure in a step before the actual send (open form, add recipient, attach) means the
+     * message was NOT sent, even if that step's own POST timed out.
+     */
+    private fun AppResult.Failure.beforeSendFailure(): AppResult.Failure =
+        if (error is AppError.WriteOutcomeUnknown) {
+            AppResult.Failure(AppError.Network("Forbindelsen til Lectio blev afbrudt – beskeden er ikke sendt"))
+        } else {
+            this
+        }
 
     suspend fun searchRecipients(query: String): AppResult<List<MessageRecipient>> {
         if (session.currentStudent?.isDemo == true) {
@@ -702,7 +773,7 @@ class MessageRepository @Inject constructor(
         threadId: String,
         extra: Map<String, String> = emptyMap(),
     ): AppResult<Unit> {
-        val primary = postBeskederListPageBack(folderId, eventArgument, extra)
+        val primary = postBeskederListPageBack(folderId, eventArgument, extra, idempotent = false)
         if (primary is AppResult.Success) return AppResult.Success(Unit)
         var lastFailure = primary as AppResult.Failure
         // Session/network problems won't be fixed by another target.
@@ -731,7 +802,9 @@ class MessageRepository @Inject constructor(
 
     private fun AppError.isTerminalForPostback(): Boolean =
         this is AppError.SessionExpired || this is AppError.Unauthorized ||
-            this is AppError.Offline || this is AppError.RobotDetection
+            this is AppError.Offline || this is AppError.RobotDetection ||
+            // The first postback may have applied (flag is a toggle!): never try another target.
+            this is AppError.WriteOutcomeUnknown
 
     /**
      * Multi-step Lectio compose (iOS `sendNewMessage` / extension `sendMessageViaIframe`):
@@ -776,7 +849,7 @@ class MessageRepository @Inject constructor(
         var html = when (
             val opened = postFromHtml(path, seed, openTarget, emptyMap(), priority)
         ) {
-            is AppResult.Failure -> return opened
+            is AppResult.Failure -> return opened.beforeSendFailure()
             is AppResult.Success -> opened.data
         }
         if (!MessagePostbackFields.looksLikeComposeForm(html)) {
@@ -828,14 +901,14 @@ class MessageRepository @Inject constructor(
                     priority = priority,
                 )
             ) {
-                is AppResult.Failure -> return added
+                is AppResult.Failure -> return added.beforeSendFailure()
                 is AppResult.Success -> html = added.data
             }
         }
 
         // Step 4: upload + attach files
         when (val attached = attachAll(html, path, draft.attachments, priority, draft.repliesNotAllowed, noReplyName)) {
-            is AppResult.Failure -> return attached
+            is AppResult.Failure -> return attached.beforeSendFailure()
             is AppResult.Success -> html = attached.data
         }
 
@@ -873,7 +946,13 @@ class MessageRepository @Inject constructor(
                 priority = priority,
             )
         ) {
-            is AppResult.Failure -> return sent
+            // postFromHtml's only Unknown failure is a Lectio error page in answer to the send
+            // itself: we can't tell whether the message went out, so let the caller verify.
+            is AppResult.Failure -> return if (sent.error is AppError.Unknown) {
+                AppResult.Failure(AppError.WriteOutcomeUnknown("compose_error_page"))
+            } else {
+                sent
+            }
             is AppResult.Success -> {
                 val body = sent.data
                 if (!MessagePostbackFields.looksLikeComposeSendSuccess(body)) {

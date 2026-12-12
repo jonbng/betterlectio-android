@@ -614,4 +614,9 @@
     <string name="feedback_status_completed">Udgivet</string>
     <string name="feedback_status_declined">Ikke planlagt</string>
     <string name="feedback_status_duplicate">Knyttet til anden sag</string>
+    <string name="error_write_outcome_unknown">Det er uvist, om ændringen nåede frem til Lectio. Den kan være sendt – tjek i Lectio, før du prøver igen.</string>
+    <string name="message_reply_maybe_sent">Svaret er måske sendt. Tjek tråden, før du prøver igen – tryk send igen for at tjekke.</string>
+    <string name="message_reply_not_sent">Svaret blev ikke sendt. Du kan prøve igen.</string>
+    <string name="message_compose_maybe_sent">Beskeden er måske sendt. Tjek \"Sendte beskeder\", før du prøver igen – tryk send igen for at tjekke.</string>
+    <string name="message_compose_not_sent">Beskeden blev ikke sendt. Du kan prøve igen.</string>
 </resources>

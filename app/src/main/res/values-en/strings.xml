@@ -616,4 +616,9 @@
     <string name="feedback_status_completed">Released</string>
     <string name="feedback_status_declined">Not planned</string>
     <string name="feedback_status_duplicate">Linked to another report</string>
+    <string name="error_write_outcome_unknown">We couldn\'t confirm that Lectio received this. It may have been sent – check Lectio before trying again.</string>
+    <string name="message_reply_maybe_sent">Your reply may have been sent. Check the thread before trying again – tap send again to check.</string>
+    <string name="message_reply_not_sent">Your reply was not sent. You can try again.</string>
+    <string name="message_compose_maybe_sent">Your message may have been sent. Check \"Sent messages\" before trying again – tap send again to check.</string>
+    <string name="message_compose_not_sent">Your message was not sent. You can try again.</string>
 </resources>

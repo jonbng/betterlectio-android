@@ -51,6 +51,15 @@ import kotlin.random.Random
  * The only other Lectio traffic (Coil images, [LectioAuthInterceptor]) never carries the
  * autologin key.
  *
+ * ## Write safety (never double-send)
+ * Only [LectioRequest.idempotent] requests (GET/HEAD, plus navigation postbacks that opt in)
+ * are re-sent after a timeout, dropped connection, robot page or 5xx. For a write (POST that
+ * sends a message, saves a reason, …) any of those means Lectio may already have applied it,
+ * so the engine throws [LectioError.WriteOutcomeUnknown] instead and the UI verifies before
+ * offering a retry. The one exception is a POST that Lectio demonstrably *rejected* for auth
+ * reasons on its first hop (302 to login/UniLogin, 401/403): the handler never ran, so the
+ * session-recovery attempt may re-send it.
+ *
  * iOS parity: LectioHTTPClient.performRequest / performSingleAttempt
  */
 data class LectioEngineResult(
@@ -117,11 +126,24 @@ class LectioHttpEngine @Inject constructor(
                         }
                         is SingleAttemptOutcome.Failure -> {
                             currentCredentials = outcome.credentials
-                            throw AttemptFailure(outcome.error, outcome.detectionSource)
+                            throw AttemptFailure(
+                                outcome.error,
+                                outcome.detectionSource,
+                                outcome.mayHaveLanded,
+                            )
                         }
                     }
                 }
             } catch (failure: AttemptFailure) {
+                if (failure.mayHaveLanded) {
+                    // Lectio accepted (or may have accepted) the write before things went
+                    // wrong. Re-sending could double-post; let the caller verify instead.
+                    Timber.w("Write outcome unknown after %s — not retrying", failure.error)
+                    throw LectioError.WriteOutcomeUnknown(
+                        reason = failure.detectionSource ?: failure.error.javaClass.simpleName,
+                        cause = failure.error,
+                    )
+                }
                 val canRecover = request.studentId != null &&
                     (failure.error is LectioError.InvalidCredentials || failure.error is LectioError.SessionExpired)
                 // Lectio answered `autologinkeyV2=` (empty): its reuse detector has revoked the
@@ -191,7 +213,7 @@ class LectioHttpEngine @Inject constructor(
                 }
             } catch (e: LectioError.Network) {
                 lastError = e
-                if (attempt < maxAttempts - 1 && isTransient(e.cause)) {
+                if (attempt < maxAttempts - 1 && request.idempotent && isTransient(e.cause)) {
                     Timber.d("Transient network attempt %d/%d — retry", attempt + 1, maxAttempts)
                     delay(1000)
                 } else {
@@ -200,6 +222,17 @@ class LectioHttpEngine @Inject constructor(
             } catch (e: LectioError) {
                 throw e
             } catch (e: IOException) {
+                if (!request.idempotent) {
+                    // A write that never reached Lectio (DNS / connect failure) is safe to
+                    // report as plain offline/network. Anything later (read timeout, reset
+                    // after the body was written) may have landed: never re-send it.
+                    if (definitelyNotSent(e)) throw mapIoException(e)
+                    Timber.w("Write outcome unknown after %s — not retrying", e.javaClass.simpleName)
+                    throw LectioError.WriteOutcomeUnknown(
+                        reason = if (e is SocketTimeoutException) "timeout" else "io",
+                        cause = e,
+                    )
+                }
                 lastError = mapIoException(e)
                 if (attempt < maxAttempts - 1 && isTransient(e)) {
                     delay(1000)
@@ -226,6 +259,8 @@ class LectioHttpEngine @Inject constructor(
             val error: LectioError,
             val credentials: LectioCredentials,
             val detectionSource: String? = null,
+            /** Non-idempotent request that Lectio may already have applied. */
+            val mayHaveLanded: Boolean = false,
         ) : SingleAttemptOutcome()
     }
 
@@ -253,6 +288,7 @@ class LectioHttpEngine @Inject constructor(
     private class AttemptFailure(
         val error: LectioError,
         val detectionSource: String?,
+        val mayHaveLanded: Boolean = false,
     ) : Exception()
 
     private fun performSingleAttempt(
@@ -265,9 +301,21 @@ class LectioHttpEngine @Inject constructor(
         var redirectCount = 0
         var method = request.method
         var body = request.body
+        // Non-idempotent only: did Lectio answer the original request with anything other than
+        // an auth rejection? If so the handler ran (or may have), and nothing after that point
+        // may trigger a re-send.
+        var writeAccepted = false
 
-        fun fail(error: LectioError, detectionSource: String? = null): SingleAttemptOutcome =
-            SingleAttemptOutcome.Failure(error, currentCredentials, detectionSource)
+        fun fail(error: LectioError, detectionSource: String? = null): SingleAttemptOutcome {
+            val ambiguous = error is LectioError.RobotDetection ||
+                (error is LectioError.Http && error.code >= 500)
+            return SingleAttemptOutcome.Failure(
+                error,
+                currentCredentials,
+                detectionSource,
+                mayHaveLanded = !request.idempotent && (writeAccepted || ambiguous),
+            )
+        }
 
         while (redirectCount <= maxRedirects) {
             val cookieHeader = CookieHeaderBuilder.build(currentCredentials)
@@ -311,6 +359,10 @@ class LectioHttpEngine @Inject constructor(
                     request.studentId,
                     signals,
                 )
+
+                if (!request.idempotent && redirectCount == 0) {
+                    writeAccepted = isWriteAccepted(response, currentUrl)
+                }
 
                 when (response.code) {
                     in 200..299 -> {
@@ -422,6 +474,36 @@ class LectioHttpEngine @Inject constructor(
 
     private fun isLectioHost(host: String): Boolean =
         host == "lectio.dk" || host.endsWith(".lectio.dk")
+
+    /**
+     * Did Lectio's answer to the original (first-hop) write show that the handler ran? An auth
+     * bounce — 302/303 to login.aspx or the UniLogin broker, or 401/403 — means it did not.
+     * Robot pages and 5xx are handled as ambiguous in `fail`.
+     */
+    private fun isWriteAccepted(response: Response, requestUrl: HttpUrl): Boolean = when (response.code) {
+        in 200..299 -> true
+        301, 302, 303, 307, 308 -> {
+            val target = response.header("Location")?.let { resolveRedirect(requestUrl, it) }
+            target != null &&
+                !UniLoginDetector.isUniLoginBroker(target) &&
+                !LectioHtml.isLoginPageUrl(target.toString())
+        }
+        else -> false
+    }
+
+    /** IO failures that happen before a single request byte can have reached Lectio. */
+    private fun definitelyNotSent(e: IOException): Boolean = when {
+        e is UnknownHostException -> true
+        e is java.net.ConnectException -> true
+        e is java.net.NoRouteToHostException -> true
+        // OkHttp reports connect timeouts as SocketTimeoutException("failed to connect …" /
+        // "connect timed out"); read/write timeouts say "timeout" / "Read timed out".
+        e is SocketTimeoutException -> e.message.orEmpty().let {
+            it.startsWith("failed to connect", ignoreCase = true) ||
+                it.contains("connect timed out", ignoreCase = true)
+        }
+        else -> false
+    }
 
     private fun isTransient(cause: Throwable?): Boolean = when (cause) {
         is SocketTimeoutException -> true

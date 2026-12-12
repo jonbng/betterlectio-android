@@ -37,6 +37,12 @@ interface LectioClient {
         gymId: Int? = null,
     ): AppResult<LectioResponse>
 
+    /**
+     * @param idempotent Pass true ONLY for pure navigation postbacks (open folder / thread)
+     * that change nothing in Lectio; those may be transparently re-sent after a timeout.
+     * Writes must keep the default (false): a timed-out write fails with
+     * [dk.betterlectio.android.core.result.AppError.WriteOutcomeUnknown] instead.
+     */
     suspend fun postForm(
         pathOrUrl: String,
         fields: Map<String, String>,
@@ -44,6 +50,7 @@ interface LectioClient {
         credentials: LectioCredentials? = null,
         studentId: String? = null,
         gymId: Int? = null,
+        idempotent: Boolean = false,
     ): AppResult<LectioResponse>
 
     /**
@@ -117,6 +124,7 @@ class DefaultLectioClient @Inject constructor(
         credentials: LectioCredentials?,
         studentId: String?,
         gymId: Int?,
+        idempotent: Boolean,
     ): AppResult<LectioResponse> {
         val encoded = fields.entries.joinToString("&") { (k, v) ->
             "${urlEncode(k)}=${urlEncode(v)}"
@@ -130,6 +138,7 @@ class DefaultLectioClient @Inject constructor(
             credentials = credentials,
             studentId = studentId,
             gymId = gymId,
+            idempotent = idempotent,
         )
     }
 
@@ -224,6 +233,7 @@ class DefaultLectioClient @Inject constructor(
         credentials: LectioCredentials?,
         studentId: String?,
         gymId: Int?,
+        idempotent: Boolean = method == "GET",
     ): AppResult<LectioResponse> {
         val student = sessionController.currentStudent
         if (student?.isDemo == true && credentials == null) {
@@ -248,6 +258,7 @@ class DefaultLectioClient @Inject constructor(
             headers = headers,
             priority = priority,
             studentId = sid,
+            idempotent = idempotent,
         )
 
         return try {
