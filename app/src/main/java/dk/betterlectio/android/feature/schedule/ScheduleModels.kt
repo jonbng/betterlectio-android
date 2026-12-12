@@ -8,6 +8,8 @@ enum class EventStatus { NORMAL, CHANGED, CANCELLED }
 data class ScheduleEvent(
     val id: String,
     val title: String,
+    /** Teacher's own lesson title from the tooltip (e.g. "Kemi workshop"); display only. */
+    val activityTitle: String? = null,
     val team: String = "",
     val teacher: String? = null,
     /** Lectio teacher context-card id without `T` prefix (iOS parity). */

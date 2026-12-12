@@ -123,6 +123,7 @@ object ScheduleParser {
         return ScheduleEvent(
             id = brikId,
             title = parsed.title,
+            activityTitle = parsed.activityTitle,
             team = parsed.holdName.orEmpty(),
             teacher = parsed.teacher,
             teacherId = teacherId,
@@ -156,6 +157,12 @@ object ScheduleParser {
         var end: LocalDateTime? = null
         var isAllDay = tooltip.contains("Hele dagen", ignoreCase = true)
         var currentSection: String? = null
+        // Lectio puts the teacher's lesson title on the line(s) before the
+        // date/time line. Unlike [freeTitle] it may contain ':' or '/'
+        // ("Forsøg: Titrering"), so it is kept separately and never changes
+        // [TooltipFields.title] (shared `lessons` rows keep iOS parity).
+        var activityTitle: String? = null
+        var seenTimeLine = false
 
         for (line in lines) {
             when {
@@ -201,6 +208,10 @@ object ScheduleParser {
                 currentSection == "other" -> notes = (notes ?: "") + line + "\n"
                 else -> {
                     val range = LectioDateUtils.parseTimeRange(line)
+                    if (range != null) seenTimeLine = true
+                    if (range == null && !seenTimeLine && activityTitle == null && currentSection == null) {
+                        activityTitle = line
+                    }
                     if (range != null && start == null) {
                         // Multi-date tooltips (Flutter): use dates embedded in the line when present
                         val dates = Regex("""(\d{1,2}/\d{1,2}-\d{4})""").findAll(line)
@@ -234,6 +245,7 @@ object ScheduleParser {
             title = finalTitle,
             holdName = holdName,
             freeTitle = freeTitle,
+            activityTitle = activityTitle,
             teacher = teacher,
             room = room,
             notes = notes?.trim()?.ifBlank { null },
@@ -248,6 +260,8 @@ object ScheduleParser {
         val title: String,
         val holdName: String?,
         val freeTitle: String?,
+        /** Teacher's lesson title (line before the time line), for display only. */
+        val activityTitle: String? = null,
         val teacher: String?,
         val room: String?,
         val notes: String?,

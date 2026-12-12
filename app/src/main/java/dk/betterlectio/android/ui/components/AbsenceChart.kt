@@ -58,14 +58,18 @@ fun AbsenceBarChart(
                         .clip(RoundedCornerShape(7.dp))
                         .background(track),
                 ) {
-                    val widthFrac = (bar.fraction / maxFrac).toFloat().coerceIn(0.02f, 1f)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(widthFrac)
-                            .height(14.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(fill),
-                    )
+                    // No fill at all for 0 %: a minimum sliver read as "some absence"
+                    // (feedback a67be61a). Non-zero values keep a visible minimum.
+                    val widthFrac = absenceBarWidthFraction(bar.fraction, maxFrac)
+                    if (widthFrac > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(widthFrac)
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(fill),
+                        )
+                    }
                 }
                 Text(
                     "%.0f%%".format(bar.percent),
@@ -77,6 +81,12 @@ fun AbsenceBarChart(
             }
         }
     }
+}
+
+/** Width of a bar relative to the largest one; exactly 0 for no absence. */
+internal fun absenceBarWidthFraction(fraction: Double, maxFraction: Double): Float {
+    if (fraction <= 0.0 || maxFraction <= 0.0) return 0f
+    return (fraction / maxFraction).toFloat().coerceIn(0.02f, 1f)
 }
 
 private fun barColor(fraction: Double): Color {
