@@ -10,4 +10,5 @@ fun AppError.toUiText(): UiText = when (this) {
     is AppError.Network -> message?.let { UiText.Raw(it) } ?: UiText.Res(R.string.error_network)
     is AppError.Parsing -> UiText.Raw(message)
     is AppError.Unknown -> message?.let { UiText.Raw(it) } ?: UiText.Res(R.string.error_generic)
+    is AppError.WriteOutcomeUnknown -> UiText.Res(R.string.error_write_outcome_unknown)
 }

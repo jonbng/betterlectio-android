@@ -39,6 +39,12 @@ sealed class AppError {
     data class Network(val message: String? = null, val cause: Throwable? = null) : AppError()
     data class Parsing(val message: String, val cause: Throwable? = null) : AppError()
     data class Unknown(val message: String? = null, val cause: Throwable? = null) : AppError()
+
+    /**
+     * A write (message, reply, reason…) was sent but its outcome is unknown: it may have
+     * landed. Never offer a blind retry — check (re-read) first.
+     */
+    data class WriteOutcomeUnknown(val reason: String? = null, val cause: Throwable? = null) : AppError()
 }
 
 inline fun <T> appRunCatching(block: () -> T): AppResult<T> = try {

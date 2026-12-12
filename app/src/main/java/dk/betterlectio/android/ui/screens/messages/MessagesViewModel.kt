@@ -27,6 +27,8 @@ import dk.betterlectio.android.feature.messages.MessageRepository
 import dk.betterlectio.android.feature.messages.MessageThread
 import dk.betterlectio.android.feature.messages.MessageThreadDetail
 import dk.betterlectio.android.feature.messages.PendingComposeRecipient
+import dk.betterlectio.android.feature.messages.ThreadEntry
+import dk.betterlectio.android.feature.messages.WriteVerification
 import dk.betterlectio.android.feature.review.ReviewPromptCoordinator
 import dk.betterlectio.android.feature.review.ReviewTrigger
 import kotlinx.coroutines.TimeoutCancellationException
@@ -37,6 +39,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import java.time.LocalDateTime
+import java.time.ZoneId
 import javax.inject.Inject
 
 data class MessagesUiState(
@@ -69,6 +73,27 @@ data class MessagesUiState(
     val composeMessage: UiText? = null,
     /** Bumped when compose should be shown (e.g. directory preselect handoff). */
     val composeNavToken: Int = 0,
+    /**
+     * Set when a reply may have been sent (timeout / unconfirmed). The next send tap first
+     * re-reads the thread instead of blindly re-sending.
+     */
+    val replyPendingCheck: PendingReplyCheck? = null,
+    /** Same for a new message: the next send tap first re-reads "Sendte beskeder". */
+    val composePendingCheck: PendingComposeCheck? = null,
+)
+
+data class PendingReplyCheck(
+    val threadId: String,
+    val text: String,
+    val entriesBefore: List<ThreadEntry>,
+    /** True after one verification attempt that still couldn't reach Lectio. */
+    val rechecked: Boolean = false,
+)
+
+data class PendingComposeCheck(
+    val subject: String,
+    val sendStartedAt: LocalDateTime,
+    val rechecked: Boolean = false,
 )
 
 @HiltViewModel
@@ -196,6 +221,8 @@ class MessagesViewModel @Inject constructor(
                         replyText = "",
                         replyAttachments = emptyList(),
                         replyError = null,
+                        replyPendingCheck = it.replyPendingCheck
+                            ?.takeIf { p -> p.threadId == opened.id },
                     )
                 }
                 is AppResult.Failure -> _state.update {
@@ -213,6 +240,7 @@ class MessagesViewModel @Inject constructor(
                 replyText = "",
                 replyAttachments = emptyList(),
                 replyError = null,
+                replyPendingCheck = null,
             )
         }
     }
@@ -250,8 +278,32 @@ class MessagesViewModel @Inject constructor(
             detail.receiverEntityIds.forEach { add(it) }
             detail.entries.mapNotNullTo(this) { it.senderEntityId }
         }.distinct()
+        val pending = _state.value.replyPendingCheck?.takeIf { it.threadId == detail.thread.id }
         viewModelScope.launch {
             _state.update { it.copy(isSending = true, replyError = null) }
+
+            // A previous attempt may have landed: look before re-sending.
+            if (pending != null) {
+                when (repository.verifyReplyLanded(detail.thread, pending.text, pending.entriesBefore)) {
+                    WriteVerification.LANDED -> {
+                        onReplySent(detail, attachments, pending.text)
+                        return@launch
+                    }
+                    WriteVerification.NOT_LANDED -> Unit // safe: send below
+                    WriteVerification.UNKNOWN -> if (!pending.rechecked) {
+                        _state.update {
+                            it.copy(
+                                isSending = false,
+                                replyError = UiText.Res(R.string.message_reply_maybe_sent),
+                                replyPendingCheck = pending.copy(rechecked = true),
+                            )
+                        }
+                        return@launch
+                    } // else: user insisted twice; send below
+                }
+                _state.update { it.copy(replyPendingCheck = null) }
+            }
+
             val res = try {
                 withTimeout(SEND_TIMEOUT_MS) {
                     repository.reply(
@@ -262,31 +314,40 @@ class MessagesViewModel @Inject constructor(
                     )
                 }
             } catch (_: TimeoutCancellationException) {
-                AppResult.Failure(
-                    AppError.Unknown("Afsendelse tog for lang tid – tjek netværket og prøv igen"),
-                )
+                // The POST may still be in flight / have landed.
+                AppResult.Failure(AppError.WriteOutcomeUnknown("client_timeout"))
             }
             when (res) {
-                is AppResult.Success -> {
-                    PostHog.capture(
-                        event = "message_reply_sent",
-                        properties = mapOf(
-                            "attachment_count" to attachments.size,
-                            "has_formatting" to text.contains('['),
-                        ),
-                    )
-                    _state.update {
-                        it.copy(
-                            replyText = "",
-                            replyAttachments = emptyList(),
-                            isSending = false,
-                            replyError = null,
-                        )
-                    }
-                    reviewPromptCoordinator.maybePrompt(ReviewTrigger.MessageSent)
-                    openThread(detail.thread)
-                }
+                is AppResult.Success -> onReplySent(detail, attachments, text)
                 is AppResult.Failure -> {
+                    if (res.error is AppError.WriteOutcomeUnknown) {
+                        // "May have been sent": refresh the thread and look for it first.
+                        when (repository.verifyReplyLanded(detail.thread, text, detail.entries)) {
+                            WriteVerification.LANDED -> {
+                                onReplySent(detail, attachments, text)
+                                return@launch
+                            }
+                            WriteVerification.NOT_LANDED -> _state.update {
+                                it.copy(
+                                    isSending = false,
+                                    replyError = UiText.Res(R.string.message_reply_not_sent),
+                                )
+                            }
+                            WriteVerification.UNKNOWN -> _state.update {
+                                it.copy(
+                                    isSending = false,
+                                    replyError = UiText.Res(R.string.message_reply_maybe_sent),
+                                    replyPendingCheck = PendingReplyCheck(
+                                        threadId = detail.thread.id,
+                                        text = text,
+                                        entriesBefore = detail.entries,
+                                    ),
+                                )
+                            }
+                        }
+                        reviewPromptCoordinator.reportRecentError()
+                        return@launch
+                    }
                     reviewPromptCoordinator.reportRecentError()
                     _state.update {
                         it.copy(
@@ -297,6 +358,31 @@ class MessagesViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    private fun onReplySent(
+        detail: MessageThreadDetail,
+        attachments: List<ComposeAttachment>,
+        text: String,
+    ) {
+        PostHog.capture(
+            event = "message_reply_sent",
+            properties = mapOf(
+                "attachment_count" to attachments.size,
+                "has_formatting" to text.contains('['),
+            ),
+        )
+        _state.update {
+            it.copy(
+                replyText = "",
+                replyAttachments = emptyList(),
+                isSending = false,
+                replyError = null,
+                replyPendingCheck = null,
+            )
+        }
+        reviewPromptCoordinator.maybePrompt(ReviewTrigger.MessageSent)
+        openThread(detail.thread)
     }
 
     fun react(entryId: String, selectedEmoji: MessageReactionEmoji) {
@@ -442,6 +528,7 @@ class MessagesViewModel @Inject constructor(
                 composeAttachments = emptyList(),
                 isSending = false,
                 composeMessage = null,
+                composePendingCheck = null,
                 composeNavToken = it.composeNavToken + 1,
             )
         }
@@ -512,8 +599,32 @@ class MessagesViewModel @Inject constructor(
     fun sendCompose() {
         val s = _state.value
         if (s.isSending) return
+        val pending = s.composePendingCheck
         viewModelScope.launch {
             _state.update { it.copy(isSending = true, composeMessage = null) }
+
+            // A previous attempt may have landed: look in "Sendte beskeder" before re-sending.
+            if (pending != null) {
+                when (repository.verifyComposeLanded(pending.subject, pending.sendStartedAt)) {
+                    WriteVerification.LANDED -> {
+                        onComposeSent(s)
+                        return@launch
+                    }
+                    WriteVerification.NOT_LANDED -> Unit
+                    WriteVerification.UNKNOWN -> if (!pending.rechecked) {
+                        _state.update {
+                            it.copy(
+                                isSending = false,
+                                composeMessage = UiText.Res(R.string.message_compose_maybe_sent),
+                                composePendingCheck = pending.copy(rechecked = true),
+                            )
+                        }
+                        return@launch
+                    }
+                }
+                _state.update { it.copy(composePendingCheck = null) }
+            }
+
             val draft = ComposeMessageDraft(
                 subject = s.composeSubject,
                 body = s.composeBody,
@@ -522,46 +633,67 @@ class MessagesViewModel @Inject constructor(
                 repliesNotAllowed = s.repliesNotAllowed,
                 attachments = s.composeAttachments,
             )
+            val startedAt = LocalDateTime.now(LECTIO_ZONE)
             val res = try {
                 withTimeout(SEND_TIMEOUT_MS) {
                     repository.compose(draft)
                 }
             } catch (_: TimeoutCancellationException) {
-                AppResult.Failure(
-                    AppError.Unknown("Afsendelse tog for lang tid – tjek netværket og prøv igen"),
-                )
+                AppResult.Failure(AppError.WriteOutcomeUnknown("client_timeout"))
             }
             when (res) {
-                is AppResult.Success -> {
-                    PostHog.capture(
-                        event = "message_composed_sent",
-                        properties = mapOf(
-                            "recipient_count" to s.selectedRecipients.size,
-                            "attachment_count" to s.composeAttachments.size,
-                            "replies_not_allowed" to s.repliesNotAllowed,
-                            "has_formatting" to s.composeBody.contains('['),
-                        ),
-                    )
-                    _state.update {
-                        it.copy(
-                            showCompose = false,
-                            isSending = false,
-                            composeMessage = UiText.Res(R.string.message_sent),
-                            recipientQuery = "",
-                            composeAttachments = emptyList(),
-                            repliesNotAllowed = false,
-                        )
-                    }
-                    reviewPromptCoordinator.maybePrompt(ReviewTrigger.MessageSent)
-                }
+                is AppResult.Success -> onComposeSent(s)
                 is AppResult.Failure -> {
                     reviewPromptCoordinator.reportRecentError()
+                    if (res.error is AppError.WriteOutcomeUnknown) {
+                        when (repository.verifyComposeLanded(draft.subject, startedAt)) {
+                            WriteVerification.LANDED -> onComposeSent(s)
+                            WriteVerification.NOT_LANDED -> _state.update {
+                                it.copy(
+                                    isSending = false,
+                                    composeMessage = UiText.Res(R.string.message_compose_not_sent),
+                                )
+                            }
+                            WriteVerification.UNKNOWN -> _state.update {
+                                it.copy(
+                                    isSending = false,
+                                    composeMessage = UiText.Res(R.string.message_compose_maybe_sent),
+                                    composePendingCheck = PendingComposeCheck(draft.subject, startedAt),
+                                )
+                            }
+                        }
+                        return@launch
+                    }
                     _state.update {
                         it.copy(isSending = false, composeMessage = res.error.toUiText())
                     }
                 }
             }
         }
+    }
+
+    private fun onComposeSent(s: MessagesUiState) {
+        PostHog.capture(
+            event = "message_composed_sent",
+            properties = mapOf(
+                "recipient_count" to s.selectedRecipients.size,
+                "attachment_count" to s.composeAttachments.size,
+                "replies_not_allowed" to s.repliesNotAllowed,
+                "has_formatting" to s.composeBody.contains('['),
+            ),
+        )
+        _state.update {
+            it.copy(
+                showCompose = false,
+                isSending = false,
+                composeMessage = UiText.Res(R.string.message_sent),
+                recipientQuery = "",
+                composeAttachments = emptyList(),
+                repliesNotAllowed = false,
+                composePendingCheck = null,
+            )
+        }
+        reviewPromptCoordinator.maybePrompt(ReviewTrigger.MessageSent)
     }
 
     fun markRead() {
@@ -658,5 +790,6 @@ class MessagesViewModel @Inject constructor(
 
         /** Wall-clock budget for multi-step Lectio compose/reply (includes queue wait). */
         private const val SEND_TIMEOUT_MS = 120_000L
+        private val LECTIO_ZONE: ZoneId = ZoneId.of("Europe/Copenhagen")
     }
 }

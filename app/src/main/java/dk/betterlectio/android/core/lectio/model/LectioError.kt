@@ -43,6 +43,19 @@ sealed class LectioError : Exception() {
         override val message: String = cause?.message ?: "Network error"
     }
 
+    /**
+     * A non-idempotent request (POST) was sent but no trustworthy answer came back (timeout,
+     * dropped connection, robot page, 5xx). Lectio may or may not have applied it, so the
+     * engine never re-sends it; the UI must verify (e.g. re-read the thread) before offering
+     * a retry.
+     */
+    data class WriteOutcomeUnknown(
+        val reason: String,
+        override val cause: Throwable? = null,
+    ) : LectioError() {
+        override val message: String = "Write outcome unknown ($reason)"
+    }
+
     data class Parse(
         override val message: String,
         override val cause: Throwable? = null,
@@ -61,5 +74,6 @@ sealed class LectioError : Exception() {
         is Network -> AppError.Network(message = message, cause = cause)
         is Parse -> AppError.Parsing(message = message, cause = cause)
         is Unknown -> AppError.Unknown(message = message, cause = cause)
+        is WriteOutcomeUnknown -> AppError.WriteOutcomeUnknown(reason = reason, cause = cause)
     }
 }

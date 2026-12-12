@@ -15,6 +15,7 @@ import dk.betterlectio.android.core.i18n.toUiText
 import dk.betterlectio.android.core.lectio.auth.AuthSessionInstaller
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.model.Student
+import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
 import dk.betterlectio.android.feature.absence.AbsenceCauses
 import dk.betterlectio.android.feature.absence.AbsenceOverview
@@ -393,7 +394,11 @@ class MoreViewModel @Inject constructor(
                 _state.update { it.copy(message = UiText.Res(R.string.msg_absence_cause_updated, cause)) }
                 loadAbsence()
             }
-            is AppResult.Failure -> _state.update { it.copy(message = res.error.toUiText()) }
+            is AppResult.Failure -> {
+                _state.update { it.copy(message = res.error.toUiText()) }
+                // The save may have landed: re-read so the list shows Lectio's real state.
+                if (res.error is AppError.WriteOutcomeUnknown) loadAbsence()
+            }
         }
     }
 

@@ -50,6 +50,7 @@ fun ErrorBox(
         is AppError.Network -> error.message ?: stringResource(R.string.error_generic)
         is AppError.Parsing -> error.message
         is AppError.Unknown -> error.message ?: stringResource(R.string.error_generic)
+        is AppError.WriteOutcomeUnknown -> stringResource(R.string.error_write_outcome_unknown)
         null -> stringResource(R.string.error_generic)
     }
     val icon = when (error) {
