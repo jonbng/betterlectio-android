@@ -129,6 +129,83 @@ object AbsenceParser {
         }
     }
 
+    private class Metric(var percent: Double? = null, var amount: AbsenceFraction? = null)
+
+    private class MetricGroup(val period: Metric, val assessed: Metric, val year: Metric)
+
+    private val FULL_PERCENT = Regex("""\d+(?:[,.]\d+)?\s*%""")
+    private val FULL_FRACTION = Regex("""\d+(?:[,.]\d+)?\s*/\s*\d+(?:[,.]\d+)?""")
+
+    private fun parseFraction(raw: String): AbsenceFraction {
+        val parts = raw.replace(",", ".").split("/").map { it.trim() }
+        return AbsenceFraction(
+            current = parts.getOrNull(0)?.toDoubleOrNull() ?: 0.0,
+            total = parts.getOrNull(1)?.toDoubleOrNull() ?: 0.0,
+        )
+    }
+
+    /** First `Opgjort:`/`Periode:`/`For året:` tooltip among the group's cells (own or nested title). */
+    private fun metricTooltip(cells: List<Element>): String = cells.firstNotNullOfOrNull { cell ->
+        val title = if (cell.hasAttr("title")) cell.attr("title") else cell.selectFirst("[title]")?.attr("title").orEmpty()
+        title.takeIf { Regex("""Opgjort:|Periode:|For året:""", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+    }.orEmpty()
+
+    private fun metricFromTooltip(tooltip: String, label: String): Metric {
+        val match = Regex(
+            """${Regex.escape(label)}:\s*(\d+(?:[,.]\d+)?)%\s+(\d+(?:[,.]\d+)?\s*/\s*\d+(?:[,.]\d+)?)""",
+            RegexOption.IGNORE_CASE,
+        ).find(tooltip) ?: return Metric()
+        return Metric(percent(match.groupValues[1] + "%"), parseFraction(match.groupValues[2]))
+    }
+
+    /**
+     * One column group (Almindeligt / Skriftligt fravær) of a modern overview row.
+     * Port of the extension's `parseModernMetricGroup` (lib/fravaer-parse.ts):
+     * tooltip values first, then visible cells by position/header label only.
+     * A value Lectio doesn't show stays missing (never copied from another metric).
+     */
+    private fun modernMetricGroup(cells: List<Element>, labels: List<String>): MetricGroup {
+        val texts = cells.map { it.text().replace(Regex("""\s+"""), " ").trim() }
+        val tooltip = metricTooltip(cells)
+        val group = MetricGroup(
+            period = metricFromTooltip(tooltip, "Periode"),
+            assessed = metricFromTooltip(tooltip, "Opgjort"),
+            year = metricFromTooltip(tooltip, "For året"),
+        )
+        fun isPct(t: String) = FULL_PERCENT.matches(t)
+        fun isFraction(t: String) = FULL_FRACTION.matches(t)
+
+        // Single-column group (24.092 "Skriftligt fravær" only has "Opgjort"): the
+        // header label decides which metric the lone value belongs to.
+        if (cells.size == 1) {
+            val label = labels.firstOrNull().orEmpty()
+            val target = when {
+                label.contains("Opgjort", true) -> group.assessed
+                label.contains("Periode", true) -> group.period
+                label.contains("året", true) -> group.year
+                else -> null
+            }
+            if (target != null) {
+                val text = texts[0]
+                if (target.amount == null && isFraction(text)) target.amount = parseFraction(text)
+                if (target.percent == null && isPct(text)) target.percent = percent(text)
+                return group
+            }
+        }
+
+        // Compact: Periode fraction | Opgjort percent.
+        // Expanded: Periode fraction | Periode percent | Opgjort fraction | Opgjort percent.
+        if (group.period.amount == null) group.period.amount = texts.firstOrNull(::isFraction)?.let(::parseFraction)
+        if (group.assessed.percent == null) group.assessed.percent = texts.lastOrNull(::isPct)?.let(::percent)
+        if (cells.size >= 4) {
+            if (group.period.percent == null) group.period.percent = texts.take(2).firstOrNull(::isPct)?.let(::percent)
+            if (group.assessed.amount == null) {
+                group.assessed.amount = texts.drop(2).firstOrNull(::isFraction)?.let(::parseFraction)
+            }
+        }
+        return group
+    }
+
     private fun parseTeamRow(row: Element, layout: OverviewLayout): AbsenceTeamRow? {
         val modern = layout.modern
         val regularColumnCount = layout.regularColumns
@@ -157,22 +234,6 @@ object AbsenceParser {
 
         fun fraction(i: Int): AbsenceFraction = fraction(cells.getOrNull(i)?.text())
 
-        fun tooltipMetric(groupCells: List<Element>, label: String): Pair<Double?, AbsenceFraction?> {
-            val title = groupCells.firstNotNullOfOrNull { cell ->
-                val own = cell.attr("title")
-                val nested = cell.selectFirst("[title]")?.attr("title").orEmpty()
-                (own.ifBlank { nested }).takeIf {
-                    it.contains("Opgjort:", true) || it.contains("Periode:", true) ||
-                        it.contains("For året:", true)
-                }
-            }.orEmpty()
-            val match = Regex(
-                """${Regex.escape(label)}:\s*(\d+(?:[,.]\d+)?)%\s+(\d+(?:[,.]\d+)?/\d+(?:[,.]\d+)?)""",
-                RegexOption.IGNORE_CASE,
-            ).find(title) ?: return null to null
-            return percent(match.groupValues[1] + "%") to fraction(match.groupValues[2])
-        }
-
         val values = cells.drop(1).map { it.text().trim() }
         val hasFractions = values.any { it.contains('/') }
         // 24.031: regular fraction, regular %, written fraction, written %.
@@ -189,59 +250,32 @@ object AbsenceParser {
         var regularYearModules: AbsenceFraction? = null
         var assignmentYearPercent: Double? = null
         var assignmentYearTime: AbsenceFraction? = null
-        if (modern && hasFractions) {
+        // Modern rows are parsed by header semantics even when no visible cell holds a
+        // fraction (24.092: an empty Periode cell); the tooltip still carries the values.
+        if (modern) {
             val dataCells = cells.drop(1)
-            val regularCount = regularColumnCount.takeIf { it > 0 } ?: dataCells.size / 2
-            val writtenCount = writtenColumnCount.takeIf { it > 0 } ?: dataCells.size - regularCount
-            val regularCells = dataCells.take(regularCount)
-            val assignmentCells = dataCells.drop(regularCount).take(writtenCount)
-            val regularTexts = regularCells.map { it.text().trim() }
-            val assignmentTexts = assignmentCells.map { it.text().trim() }
-
-            val regularPeriod = tooltipMetric(regularCells, "Periode")
-            val regularOpgjort = tooltipMetric(regularCells, "Opgjort")
-            val regularYear = tooltipMetric(regularCells, "For året")
-            val assignmentPeriod = tooltipMetric(assignmentCells, "Periode")
-            val assignmentOpgjort = tooltipMetric(assignmentCells, "Opgjort")
-            val assignmentYear = tooltipMetric(assignmentCells, "For året")
-
-            fun firstPercent(texts: List<String>) = texts.firstNotNullOfOrNull { percent(it) }
-            fun lastPercent(texts: List<String>) = texts.asReversed().firstNotNullOfOrNull { percent(it) }
-            fun firstFraction(texts: List<String>) = texts.firstNotNullOfOrNull {
-                fraction(it).takeIf { parsed -> parsed.total > 0.0 || it.trim().matches(Regex("""0(?:[,.]0+)?\s*/\s*\d+(?:[,.]\d+)?""")) }
-            }
-            fun lastFraction(texts: List<String>) = texts.asReversed().firstNotNullOfOrNull {
-                fraction(it).takeIf { parsed -> parsed.total > 0.0 || it.trim().matches(Regex("""0(?:[,.]0+)?\s*/\s*\d+(?:[,.]\d+)?""")) }
-            }
-
-            // A group with a single column (24.092 "Skriftligt fravær") only holds the
-            // "Opgjort" fraction; don't mistake it for the Periode value.
-            fun singleOpgjort(texts: List<String>, labels: List<String>): Boolean =
-                texts.size == 1 && labels.singleOrNull()?.contains("Opgjort", true) == true
-            fun ratio(f: AbsenceFraction?): Double? =
-                f?.takeIf { it.total > 0.0 }?.let { it.current / it.total }
-            val assignmentLabels = layout.subLabels.drop(regularCount).take(writtenCount)
-
-            regularCurrentPercent = regularPeriod.first ?: firstPercent(regularTexts) ?: 0.0
-            regularFinalPercent = regularOpgjort.first ?: lastPercent(regularTexts) ?: 0.0
-            regularCurrentModules = regularPeriod.second ?: firstFraction(regularTexts) ?: AbsenceFraction()
-            regularFinalModules = regularOpgjort.second ?: lastFraction(regularTexts) ?: regularCurrentModules
-            if (singleOpgjort(assignmentTexts, assignmentLabels)) {
-                assignmentFinalTime = assignmentOpgjort.second ?: lastFraction(assignmentTexts) ?: AbsenceFraction()
-                assignmentFinalPercent = assignmentOpgjort.first ?: lastPercent(assignmentTexts)
-                    ?: ratio(assignmentFinalTime) ?: 0.0
-                assignmentCurrentTime = assignmentPeriod.second ?: AbsenceFraction()
-                assignmentCurrentPercent = assignmentPeriod.first ?: 0.0
-            } else {
-                assignmentCurrentPercent = assignmentPeriod.first ?: firstPercent(assignmentTexts) ?: 0.0
-                assignmentFinalPercent = assignmentOpgjort.first ?: lastPercent(assignmentTexts) ?: 0.0
-                assignmentCurrentTime = assignmentPeriod.second ?: firstFraction(assignmentTexts) ?: AbsenceFraction()
-                assignmentFinalTime = assignmentOpgjort.second ?: lastFraction(assignmentTexts) ?: assignmentCurrentTime
-            }
-            regularYearPercent = regularYear.first
-            regularYearModules = regularYear.second
-            assignmentYearPercent = assignmentYear.first
-            assignmentYearTime = assignmentYear.second
+            val regularCount = regularColumnCount.takeIf { it > 0 } ?: (dataCells.size / 2)
+            val writtenCount = writtenColumnCount.takeIf { it > 0 } ?: (dataCells.size - regularCount)
+            val regular = modernMetricGroup(
+                dataCells.take(regularCount),
+                layout.subLabels.take(regularCount),
+            )
+            val written = modernMetricGroup(
+                dataCells.drop(regularCount).take(writtenCount),
+                layout.subLabels.drop(regularCount).take(writtenCount),
+            )
+            regularCurrentPercent = regular.period.percent.orZero()
+            regularCurrentModules = regular.period.amount ?: AbsenceFraction()
+            regularFinalPercent = regular.assessed.percent.orZero()
+            regularFinalModules = regular.assessed.amount ?: AbsenceFraction()
+            assignmentCurrentPercent = written.period.percent.orZero()
+            assignmentCurrentTime = written.period.amount ?: AbsenceFraction()
+            assignmentFinalPercent = written.assessed.percent.orZero()
+            assignmentFinalTime = written.assessed.amount ?: AbsenceFraction()
+            regularYearPercent = regular.year.percent
+            regularYearModules = regular.year.amount
+            assignmentYearPercent = written.year.percent
+            assignmentYearTime = written.year.amount
         } else {
             regularCurrentPercent = pct(1)
             regularCurrentModules = fraction(2)

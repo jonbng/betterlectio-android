@@ -275,12 +275,6 @@ class CorpusTest {
         private val SCHEDULE_FIELDS = listOf("key", "date", "start", "end", "allDay", "status", "title", "teacher", "room")
 
         /** fixture → reason. Keep reasons specific; remove entries once fixed. */
-        private val EXPECTED_FAILURES: Map<String, String> = mapOf(
-            "fixtures/fravaer-overview/24.092-real.html" to
-                "a row whose visible cells hold no fraction (empty Periode cell) takes the legacy branch " +
-                "(hasFractions gate in AbsenceParser.parseTeamRow) and ignores the Opgjort/For året tooltip",
-            "fixtures/fravaer-overview/24.092-synthetic-4cell.html" to
-                "row without tooltips: the lone Opgjort % is also reported as the Periode % (firstPercent fallback)",
-        )
+        private val EXPECTED_FAILURES: Map<String, String> = emptyMap()
     }
 }

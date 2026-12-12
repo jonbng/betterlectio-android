@@ -28,7 +28,16 @@ data class AbsenceTeamRow(
     val regularYearModules: AbsenceFraction? = null,
     val assignmentYearPercent: Double? = null,
     val assignmentYearTime: AbsenceFraction? = null,
-)
+) {
+    /**
+     * Written "Opgjort" share for display: Lectio's percentage, or the elevtid
+     * fraction's ratio when the row only shows the fraction (24.092 single column).
+     */
+    val assignmentFinalDisplayPercent: Double
+        get() = assignmentFinalPercent.takeIf { it > 0.0 }
+            ?: assignmentFinalTime.takeIf { it.total > 0.0 }?.let { it.current / it.total }
+            ?: 0.0
+}
 
 data class AbsenceMetricTotals(
     val periodPercent: Double? = null,
