@@ -3029,11 +3029,11 @@ private fun AbsenceOverviewTab(
                             "%.1f".format(row.regularFinalPercent * 100),
                         ),
                     )
-                    if (row.assignmentFinalPercent > 0) {
+                    if (row.assignmentFinalDisplayPercent > 0) {
                         AppListMeta(
                             stringResource(
                                 R.string.absence_assignments_pct,
-                                "%.1f".format(row.assignmentFinalPercent * 100),
+                                "%.1f".format(row.assignmentFinalDisplayPercent * 100),
                             ),
                         )
                     }

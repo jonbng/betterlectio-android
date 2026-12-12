@@ -2,6 +2,7 @@ package dk.betterlectio.android.feature.absence
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -214,7 +215,9 @@ note her</td>
         assertEquals(0.0, fy.regularFinalPercent, 0.001)
         assertEquals(6.0, fy.regularCurrentModules.total, 0.001)
         assertEquals(12.0, fy.assignmentFinalTime.total, 0.001)
-        assertEquals(0.25, fy.assignmentFinalPercent, 0.001)
+        // Lectio shows no written %: the parser leaves it missing, display derives it.
+        assertEquals(0.0, fy.assignmentFinalPercent, 0.001)
+        assertEquals(0.25, fy.assignmentFinalDisplayPercent, 0.001)
         assertEquals(0.0, fy.assignmentCurrentTime.total, 0.001)
 
         val totals = AbsenceParser.parseTotals(html)
@@ -222,6 +225,68 @@ note her</td>
         assertEquals(0.08, totals.regular.assessedPercent!!, 0.001)
         assertEquals(0.04, totals.written.assessedPercent!!, 0.001)
         assertEquals(50.0, totals.written.assessedAmount!!.total, 0.001)
+    }
+
+    private val layout24092Header = """
+        <tr><th rowspan="3">Hold</th><th colspan="2">Almindeligt fravær</th><th colspan="1">Skriftligt fravær</th></tr>
+        <tr><th>Periode</th><th>Opgjort</th><th>Opgjort</th></tr>
+        <tr><th>Moduler</th><th>Procent</th><th>Elevtid</th></tr>
+    """.trimIndent()
+
+    @Test
+    fun empty_periode_cell_still_reads_tooltip() {
+        // Real 24.092: no visible fraction in the row, only the Opgjort % cell carries a tooltip.
+        val html = """
+            <table id="x_SFTabStudentAbsenceDataTable">
+              $layout24092Header
+              <tr>
+                <td><a href="?holdelementid=789">2v UN</a></td>
+                <td></td>
+                <td><span title="2v UN
+Opgjort: 21,2%  7/33
+Periode: 0,0%  0/0
+For året: 11,7%  7/60">21,2%</span></td>
+                <td></td>
+              </tr>
+            </table>
+        """.trimIndent()
+
+        val row = AbsenceParser.parseOverview(html).single()
+        assertEquals("HE789", row.teamId)
+        assertEquals(0.212, row.regularFinalPercent, 0.001)
+        assertEquals(7.0, row.regularFinalModules.current, 0.001)
+        assertEquals(33.0, row.regularFinalModules.total, 0.001)
+        assertEquals(0.0, row.regularCurrentPercent, 0.001)
+        assertEquals(0.117, row.regularYearPercent!!, 0.001)
+        assertEquals(60.0, row.regularYearModules!!.total, 0.001)
+        assertEquals(0.0, row.assignmentFinalPercent, 0.001)
+        assertEquals(0.0, row.assignmentFinalTime.total, 0.001)
+    }
+
+    @Test
+    fun row_without_tooltips_keeps_opgjort_out_of_periode() {
+        val html = """
+            <table id="x_SFTabStudentAbsenceDataTable">
+              $layout24092Header
+              <tr>
+                <td><a href="?holdelementid=321">1a Fy</a></td>
+                <td>1/8</td><td>2,9%</td><td>1,5/15</td>
+              </tr>
+            </table>
+        """.trimIndent()
+
+        val row = AbsenceParser.parseOverview(html).single()
+        // Periode: only the visible fraction; the Opgjort % must not leak into it.
+        assertEquals(0.0, row.regularCurrentPercent, 0.001)
+        assertEquals(1.0, row.regularCurrentModules.current, 0.001)
+        assertEquals(8.0, row.regularCurrentModules.total, 0.001)
+        // Opgjort: only the visible %; the Periode fraction must not leak into it.
+        assertEquals(0.029, row.regularFinalPercent, 0.001)
+        assertEquals(0.0, row.regularFinalModules.total, 0.001)
+        assertEquals(1.5, row.assignmentFinalTime.current, 0.001)
+        assertEquals(15.0, row.assignmentFinalTime.total, 0.001)
+        assertEquals(0.0, row.assignmentCurrentTime.total, 0.001)
+        assertNull(row.regularYearPercent)
     }
 
     @Test
