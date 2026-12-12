@@ -42,6 +42,23 @@ private fun formatDayMonthRange(start: java.time.LocalDateTime, end: java.time.L
     }
 }
 
+/**
+ * The teacher's lesson title when it adds information beyond the subject name
+ * already shown as the heading; null otherwise.
+ */
+fun lessonActivitySubtitle(event: ScheduleEvent, shownTitle: String): String? {
+    val activity = event.activityTitle?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (event.status == EventStatus.CANCELLED && activity.equals("Aflyst!", ignoreCase = true)) return null
+    val key = subjectComparisonKey(activity)
+    if (key == subjectComparisonKey(shownTitle)) return null
+    if (key == subjectComparisonKey(event.team)) return null
+    return activity
+}
+
+/** "Matematik A" and "matematik" compare equal: case and a trailing A/B/C level are ignored. */
+private fun subjectComparisonKey(value: String): String =
+    value.trim().lowercase().replace(Regex("""\s+[abc]$"""), "")
+
 fun ScheduleEvent.statusLabel(context: Context): String? = when (status) {
     EventStatus.CHANGED -> context.getString(R.string.event_status_changed)
     EventStatus.CANCELLED -> context.getString(R.string.event_status_cancelled)

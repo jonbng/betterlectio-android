@@ -65,6 +65,7 @@ import dk.betterlectio.android.feature.live.LiveLessonBoundary
 import dk.betterlectio.android.feature.schedule.EventStatus
 import dk.betterlectio.android.feature.schedule.LessonParticipant
 import dk.betterlectio.android.feature.schedule.ScheduleEvent
+import dk.betterlectio.android.feature.schedule.lessonActivitySubtitle
 import dk.betterlectio.android.feature.schedule.statusLabelText
 import dk.betterlectio.android.feature.schedule.timeLabelText
 import dk.betterlectio.android.feature.settings.CalendarStyle
@@ -300,9 +301,14 @@ fun ScheduleScreen(
                     .verticalScroll(rememberScrollState()),
             ) {
                 DetailSheetPadding {
+                    val sheetTitle = viewModel.displayTitle(event)
                     DetailSheetHeader(
-                        title = viewModel.displayTitle(event),
-                        subtitle = event.timeLabelText(),
+                        title = sheetTitle,
+                        // Show the teacher's lesson title too (feedback a5f0019a, 8431b2f6).
+                        subtitle = listOfNotNull(
+                            lessonActivitySubtitle(event, sheetTitle),
+                            event.timeLabelText().ifBlank { null },
+                        ).joinToString(" · "),
                         meta = listOfNotNull(event.teacher, event.room).joinToString(" · ")
                             .ifBlank { null },
                         trailing = {
