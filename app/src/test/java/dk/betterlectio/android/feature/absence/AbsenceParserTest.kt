@@ -169,6 +169,62 @@ note her</td>
     }
 
     @Test
+    fun parses_lectio_24_092_single_column_written_group() {
+        // 24.092: "Skriftligt fravær" has one column (Opgjort / Elevtid), so rows are 4 cells.
+        val html = """
+            <table id="x_SFTabStudentAbsenceDataTable">
+              <tr><th rowspan="3">Hold</th><th colspan="2">Almindeligt fravær</th><th colspan="1">Skriftligt fravær</th></tr>
+              <tr><th>Periode</th><th>Opgjort</th><th>Opgjort</th></tr>
+              <tr><th>Moduler</th><th>Procent</th><th>Elevtid</th></tr>
+              <tr>
+                <td><a href="?holdelementid=123">Ma A</a></td>
+                <td><span title="Opgjort: 10,0% 2/20 Periode: 25,0% 1/4 For året: 2,5% 2/80">1/4</span></td>
+                <td>10,0%</td>
+                <td><span title="Opgjort: 5,0% 1/20 Periode: 12,5% 1/8 For året: 1,0% 1/100">1/20</span></td>
+              </tr>
+              <tr>
+                <td><a href="?holdelementid=456">Fy B</a></td>
+                <td>0/6</td><td>0,0%</td><td>3/12</td>
+              </tr>
+              <tr><td>Ej hold</td><td>0/0</td><td>0,0%</td><td>0/0</td></tr>
+              <tr>
+                <td><b>Samlet</b></td>
+                <td><span title="Opgjort: 8,0% 4/50 Periode: 10,0% 2/20">2/20</span></td>
+                <td><b>8,0%</b></td>
+                <td><span title="Opgjort: 4,0% 2/50 Periode: 5,0% 1/20">2/50</span></td>
+              </tr>
+            </table>
+        """.trimIndent()
+
+        val teams = AbsenceParser.parseOverview(html)
+        assertEquals(listOf("Ma A", "Fy B"), teams.map { it.team })
+
+        val ma = teams[0]
+        assertEquals("HE123", ma.teamId)
+        assertEquals(0.25, ma.regularCurrentPercent, 0.001)
+        assertEquals(0.10, ma.regularFinalPercent, 0.001)
+        assertEquals(0.05, ma.assignmentFinalPercent, 0.001)
+        assertEquals(1.0, ma.assignmentFinalTime.current, 0.001)
+        assertEquals(20.0, ma.assignmentFinalTime.total, 0.001)
+        assertEquals(0.125, ma.assignmentCurrentPercent, 0.001)
+        assertEquals(8.0, ma.assignmentCurrentTime.total, 0.001)
+
+        // No tooltip: the lone written fraction is "Opgjort", not "Periode".
+        val fy = teams[1]
+        assertEquals(0.0, fy.regularFinalPercent, 0.001)
+        assertEquals(6.0, fy.regularCurrentModules.total, 0.001)
+        assertEquals(12.0, fy.assignmentFinalTime.total, 0.001)
+        assertEquals(0.25, fy.assignmentFinalPercent, 0.001)
+        assertEquals(0.0, fy.assignmentCurrentTime.total, 0.001)
+
+        val totals = AbsenceParser.parseTotals(html)
+        assertEquals(0.10, totals.regular.periodPercent!!, 0.001)
+        assertEquals(0.08, totals.regular.assessedPercent!!, 0.001)
+        assertEquals(0.04, totals.written.assessedPercent!!, 0.001)
+        assertEquals(50.0, totals.written.assessedAmount!!.total, 0.001)
+    }
+
+    @Test
     fun merges_missing_reason_subset_without_duplicate_registrations() {
         val row = """
           <td>43</td><td><a class="s2skemabrik" data-tooltip="Hold: 2v En" data-brikid="ABS1">modul</a></td>

@@ -35,17 +35,25 @@ class AbsenceRepository @Inject constructor(
                 )
             }
         }
-        // Flutter: subnav/fravaerelev.aspx?elevid=…
+        // Lectio 24.092 still serves the overview at subnav/fravaerelev.aspx. The old
+        // guessed paths (fravaereloversigt.aspx, fravaer_oversigt.aspx) don't exist and
+        // only replaced the real error (e.g. session expiry) with a 404.
         val paths = listOf(
             "subnav/fravaerelev.aspx?elevid=${student.studentId}",
             "subnav/fravaerelev.aspx",
-            "subnav/fravaereloversigt.aspx",
-            "fravaer_oversigt.aspx",
         )
         var lastFailure: AppResult.Failure? = null
         for (path in paths) {
             when (val res = client.get(path)) {
-                is AppResult.Failure -> lastFailure = res
+                is AppResult.Failure -> {
+                    lastFailure = res
+                    // Another URL won't help when the session or network is the problem.
+                    if (res.error is AppError.SessionExpired || res.error is AppError.Unauthorized ||
+                        res.error is AppError.Offline || res.error is AppError.RobotDetection
+                    ) {
+                        return res
+                    }
+                }
                 is AppResult.Success -> {
                     cache.put(key, res.data.body)
                     val teams = AbsenceParser.parseOverview(res.data.body)

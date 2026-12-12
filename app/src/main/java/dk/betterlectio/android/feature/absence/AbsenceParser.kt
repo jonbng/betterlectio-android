@@ -20,18 +20,14 @@ object AbsenceParser {
             ?: doc.selectFirst("table[id$=SFTabStudentAbsenceDataTable]")
             ?: doc.selectFirst("table[id*=Absence]")
             ?: return emptyList()
-        val headerText = table.select("th").text()
-        val modern = headerText.contains("Periode", true) && headerText.contains("Opgjort", true)
-        val topHeaders = table.selectFirst("tr")?.select("th").orEmpty()
-        val regularColumns = topHeaders.getOrNull(1)?.attr("colspan")?.toIntOrNull() ?: 0
-        val writtenColumns = topHeaders.getOrNull(2)?.attr("colspan")?.toIntOrNull() ?: 0
+        val layout = OverviewLayout.of(table)
         return table.select("tr").mapNotNull { row ->
             if (row.select("th").isNotEmpty()) return@mapNotNull null
             val first = row.selectFirst("td")?.text()?.trim().orEmpty()
             if (first.equals("Samlet", ignoreCase = true) || first.equals("Ej hold", ignoreCase = true)) {
                 return@mapNotNull null
             }
-            parseTeamRow(row, modern, regularColumns, writtenColumns)
+            parseTeamRow(row, layout)
         }
     }
 
@@ -52,15 +48,11 @@ object AbsenceParser {
             written = AbsenceMetricTotals(assessedPercent = legacyWritten),
         )
         if (table != null) {
-            val headerText = table.select("th").text()
-            val modern = headerText.contains("Periode", true) && headerText.contains("Opgjort", true)
-            val topHeaders = table.selectFirst("tr")?.select("th").orEmpty()
-            val regularColumns = topHeaders.getOrNull(1)?.attr("colspan")?.toIntOrNull() ?: 0
-            val writtenColumns = topHeaders.getOrNull(2)?.attr("colspan")?.toIntOrNull() ?: 0
+            val layout = OverviewLayout.of(table)
             val totalRow = table.select("tr").firstOrNull {
                 it.selectFirst("td")?.text()?.trim()?.equals("Samlet", true) == true
             }
-            val row = totalRow?.let { parseTeamRow(it, modern, regularColumns, writtenColumns) }
+            val row = totalRow?.let { parseTeamRow(it, layout) }
             if (row != null) {
                 totals = AbsenceTotals(
                     regular = AbsenceMetricTotals(
@@ -95,14 +87,54 @@ object AbsenceParser {
         return totals
     }
 
-    private fun parseTeamRow(
-        row: Element,
-        modern: Boolean,
-        regularColumnCount: Int,
-        writtenColumnCount: Int,
-    ): AbsenceTeamRow? {
+    /**
+     * Header shape of `SFTabStudentAbsenceDataTable`.
+     *
+     * Lectio keeps reshaping the column groups: 24.031 had two columns per group
+     * (Periode | Opgjort), 24.092 has two for "Almindeligt fravær" but only one
+     * ("Opgjort") for "Skriftligt fravær", so data rows are 4 cells wide.
+     */
+    private data class OverviewLayout(
+        val modern: Boolean,
+        val regularColumns: Int,
+        val writtenColumns: Int,
+        /** Second header row ("Periode"/"Opgjort") expanded by colspan, one per data column. */
+        val subLabels: List<String>,
+    ) {
+        /** Minimum `td` count for a data row: hold cell + every group column (at least 2). */
+        val minCells: Int
+            get() = if (modern) {
+                1 + maxOf(2, (regularColumns + writtenColumns).takeIf { it > 0 } ?: 4)
+            } else {
+                5
+            }
+
+        companion object {
+            fun of(table: Element): OverviewLayout {
+                val headerText = table.select("th").text()
+                val modern = headerText.contains("Periode", true) && headerText.contains("Opgjort", true)
+                val headerRows = table.select("tr").filter { it.select("th").isNotEmpty() }
+                val topHeaders = headerRows.firstOrNull()?.select("th").orEmpty()
+                fun span(el: Element?): Int = el?.attr("colspan")?.toIntOrNull() ?: 0
+                val subLabels = headerRows.getOrNull(1)?.select("th").orEmpty().flatMap { th ->
+                    List(span(th).coerceAtLeast(1)) { th.text().trim() }
+                }
+                return OverviewLayout(
+                    modern = modern,
+                    regularColumns = span(topHeaders.getOrNull(1)),
+                    writtenColumns = span(topHeaders.getOrNull(2)),
+                    subLabels = subLabels,
+                )
+            }
+        }
+    }
+
+    private fun parseTeamRow(row: Element, layout: OverviewLayout): AbsenceTeamRow? {
+        val modern = layout.modern
+        val regularColumnCount = layout.regularColumns
+        val writtenColumnCount = layout.writtenColumns
         val cells = row.select("td")
-        if (cells.size < 5) return null
+        if (cells.size < layout.minCells) return null
         val teamCell = cells[0]
         val teamLink = teamCell.selectFirst("a")
         val team = teamLink?.text()?.trim() ?: teamCell.text().trim()
@@ -182,14 +214,30 @@ object AbsenceParser {
                 fraction(it).takeIf { parsed -> parsed.total > 0.0 || it.trim().matches(Regex("""0(?:[,.]0+)?\s*/\s*\d+(?:[,.]\d+)?""")) }
             }
 
+            // A group with a single column (24.092 "Skriftligt fravær") only holds the
+            // "Opgjort" fraction; don't mistake it for the Periode value.
+            fun singleOpgjort(texts: List<String>, labels: List<String>): Boolean =
+                texts.size == 1 && labels.singleOrNull()?.contains("Opgjort", true) == true
+            fun ratio(f: AbsenceFraction?): Double? =
+                f?.takeIf { it.total > 0.0 }?.let { it.current / it.total }
+            val assignmentLabels = layout.subLabels.drop(regularCount).take(writtenCount)
+
             regularCurrentPercent = regularPeriod.first ?: firstPercent(regularTexts) ?: 0.0
             regularFinalPercent = regularOpgjort.first ?: lastPercent(regularTexts) ?: 0.0
-            assignmentCurrentPercent = assignmentPeriod.first ?: firstPercent(assignmentTexts) ?: 0.0
-            assignmentFinalPercent = assignmentOpgjort.first ?: lastPercent(assignmentTexts) ?: 0.0
             regularCurrentModules = regularPeriod.second ?: firstFraction(regularTexts) ?: AbsenceFraction()
             regularFinalModules = regularOpgjort.second ?: lastFraction(regularTexts) ?: regularCurrentModules
-            assignmentCurrentTime = assignmentPeriod.second ?: firstFraction(assignmentTexts) ?: AbsenceFraction()
-            assignmentFinalTime = assignmentOpgjort.second ?: lastFraction(assignmentTexts) ?: assignmentCurrentTime
+            if (singleOpgjort(assignmentTexts, assignmentLabels)) {
+                assignmentFinalTime = assignmentOpgjort.second ?: lastFraction(assignmentTexts) ?: AbsenceFraction()
+                assignmentFinalPercent = assignmentOpgjort.first ?: lastPercent(assignmentTexts)
+                    ?: ratio(assignmentFinalTime) ?: 0.0
+                assignmentCurrentTime = assignmentPeriod.second ?: AbsenceFraction()
+                assignmentCurrentPercent = assignmentPeriod.first ?: 0.0
+            } else {
+                assignmentCurrentPercent = assignmentPeriod.first ?: firstPercent(assignmentTexts) ?: 0.0
+                assignmentFinalPercent = assignmentOpgjort.first ?: lastPercent(assignmentTexts) ?: 0.0
+                assignmentCurrentTime = assignmentPeriod.second ?: firstFraction(assignmentTexts) ?: AbsenceFraction()
+                assignmentFinalTime = assignmentOpgjort.second ?: lastFraction(assignmentTexts) ?: assignmentCurrentTime
+            }
             regularYearPercent = regularYear.first
             regularYearModules = regularYear.second
             assignmentYearPercent = assignmentYear.first
