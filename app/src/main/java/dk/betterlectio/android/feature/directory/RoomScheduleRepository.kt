@@ -63,7 +63,7 @@ class RoomScheduleRepository @Inject constructor(
         if (student.isDemo) {
             return AppResult.Success(DemoData.scheduleWeek(year, week))
         }
-        val weekParam = "%02d%d".format(week, year)
+        val weekParam = LectioDateUtils.lectioWeekParam(year, week)
         val path = "SkemaNy.aspx?type=lokale&nosubnav=1&id=${room.id}&week=$weekParam"
         return when (val res = client.get(path)) {
             is AppResult.Failure -> res
@@ -90,7 +90,7 @@ class RoomScheduleRepository @Inject constructor(
         if (numericId.isBlank()) {
             return AppResult.Failure(AppError.Unknown("Missing entity id for schedule"))
         }
-        val weekParam = "%02d%d".format(week, year)
+        val weekParam = LectioDateUtils.lectioWeekParam(year, week)
         val path = when (entity.kind) {
             DirectoryEntityKind.STUDENT ->
                 "SkemaNy.aspx?type=elev&elevid=$numericId&week=$weekParam"

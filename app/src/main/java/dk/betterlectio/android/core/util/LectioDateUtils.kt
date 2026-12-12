@@ -27,6 +27,14 @@ object LectioDateUtils {
     fun isoWeekYear(date: LocalDate = LocalDate.now()): Int =
         date.get(WeekFields.ISO.weekBasedYear())
 
+    /**
+     * Lectio `week=` query value: zero-padded ISO week + ISO week-year, e.g. `012027`.
+     * Always ASCII digits — `"%02d".format()` with the device locale can emit
+     * Arabic/Persian/Bengali digits, which Lectio doesn't understand.
+     */
+    fun lectioWeekParam(year: Int, week: Int): String =
+        String.format(Locale.ROOT, "%02d%04d", week, year)
+
     fun weekStart(year: Int, week: Int): LocalDate =
         LocalDate.of(year, 1, 4)
             .with(WeekFields.ISO.weekOfWeekBasedYear(), week.toLong())

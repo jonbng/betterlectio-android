@@ -84,6 +84,18 @@ class LectioDateUtilsTest {
     }
 
     @Test
+    fun lectio_week_param_is_zero_padded_ascii_regardless_of_locale() {
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG"))
+            assertEquals("012027", LectioDateUtils.lectioWeekParam(2027, 1))
+            assertEquals("532026", LectioDateUtils.lectioWeekParam(2026, 53))
+        } finally {
+            java.util.Locale.setDefault(previous)
+        }
+    }
+
+    @Test
     fun parseTimeRange_til_and_dash() {
         val til = LectioDateUtils.parseTimeRange("10/3-2026 08:15 til 09:15")
         assertNotNull(til)

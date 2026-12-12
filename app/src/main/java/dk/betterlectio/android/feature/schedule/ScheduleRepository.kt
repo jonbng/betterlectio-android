@@ -59,7 +59,7 @@ class ScheduleRepository @Inject constructor(
             }
         }
 
-        val weekParam = "%02d%d".format(week, year)
+        val weekParam = LectioDateUtils.lectioWeekParam(year, week)
         val path =
             "SkemaNy.aspx?type=elev&elevid=${student.studentId}&week=$weekParam"
 
