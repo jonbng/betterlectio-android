@@ -2,14 +2,21 @@ package dk.betterlectio.android.feature.messages
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class MessageRealHtmlParserTest {
+    // Real Lectio pages contain personal data, so they live in the gitignored
+    // fixtures-private/ folder and these tests skip when it is absent.
+    private fun privateFixture(name: String): String {
+        val stream = javaClass.classLoader!!.getResourceAsStream("lectio/fixtures-private/$name")
+        assumeTrue("private fixture $name not present", stream != null)
+        return stream!!.bufferedReader().readText()
+    }
+
     @Test
     fun parses_real_lectio_list_fixture() {
-        val html = javaClass.classLoader!!
-            .getResourceAsStream("lectio/fixtures/beskeder2_real_list.html")!!
-            .bufferedReader().readText()
+        val html = privateFixture("beskeder2_real_list.html")
         val threads = MessageParser.parseThreadList(html, "-70")
         println("threads=${threads.size}")
         threads.forEach { println("  id=${it.id} norm=${it.normalizedId} topic=${it.topic} unread=${it.unread}") }
@@ -41,9 +48,7 @@ class MessageRealHtmlParserTest {
 
     @Test
     fun smartPostback_includes_viewstate_from_real_html() {
-        val html = javaClass.classLoader!!
-            .getResourceAsStream("lectio/fixtures/beskeder2_real_list.html")!!
-            .bufferedReader().readText()
+        val html = privateFixture("beskeder2_real_list.html")
         val resolved = dk.betterlectio.android.core.lectio.scrape.SmartPostback.resolve(
             html = html,
             preferredTargets = listOf("__Page"),
@@ -62,7 +67,7 @@ class MessageRealHtmlParserTest {
     @Test
     fun parse_thread_detail_from_real_thread_fixture() {
         val stream = javaClass.classLoader!!
-            .getResourceAsStream("lectio/fixtures/beskeder2_real_thread.html")
+            .getResourceAsStream("lectio/fixtures-private/beskeder2_real_thread.html")
         if (stream == null) {
             println("skip no thread fixture")
             return

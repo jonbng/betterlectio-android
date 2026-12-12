@@ -153,3 +153,6 @@ site/
 !key.properties.example
 !local.properties.example
 !**/README.md
+
+# Real Lectio pages (personal data) - never commit
+app/src/test/resources/lectio/fixtures-private/
