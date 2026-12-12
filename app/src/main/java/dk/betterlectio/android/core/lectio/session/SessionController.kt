@@ -53,7 +53,7 @@ class SessionController @Inject constructor(
                 signal.recovery?.let {
                     AppAnalytics.captureSessionRecovery(it.trigger, it.outcome, it.durationMs)
                 }
-                handleSessionExpired(signal.detectionSource)
+                handleSessionExpired(signal.detectionSource, signal.diagnostics)
             }
             .launchIn(scope)
         sessionEvents.sessionRecovery
@@ -66,7 +66,10 @@ class SessionController @Inject constructor(
     /**
      * iOS AuthenticationViewModel.handleSessionExpired — idempotent.
      */
-    private fun handleSessionExpired(detectionSource: String) {
+    private fun handleSessionExpired(
+        detectionSource: String,
+        diagnostics: SessionEvents.SessionDiagnostics? = null,
+    ) {
         val student = currentStudent
         if (student?.isDemo == true) return
         if (_authState.value !is AuthState.Authenticated && student == null) {
@@ -79,7 +82,7 @@ class SessionController @Inject constructor(
         Timber.w("Session expired — full wipe (store + WebView + Supabase)")
         student?.let { lastSchoolStore.remember(it, LastSchoolReason.SESSION_EXPIRED) }
         // Canonical unexpected-session-death signal shared by every platform.
-        student?.let { AppAnalytics.captureSessionLost(it, detectionSource) }
+        student?.let { AppAnalytics.captureSessionLost(it, detectionSource, diagnostics) }
         AppAnalytics.reset()
         clearSession(keepStudentProfile = false)
         ioScope.launch {

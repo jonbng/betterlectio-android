@@ -17,6 +17,8 @@ import dk.betterlectio.android.core.lectio.http.PriorityRequestLimiter
 import dk.betterlectio.android.core.lectio.session.CredentialStore
 import dk.betterlectio.android.core.lectio.session.EncryptedCredentialStore
 import dk.betterlectio.android.core.lectio.session.LastSchoolStore
+import dk.betterlectio.android.core.lectio.session.SessionActivityStore
+import dk.betterlectio.android.core.lectio.session.SharedPrefsSessionActivityStore
 import dk.betterlectio.android.core.lectio.session.SessionExternalWiper
 import dk.betterlectio.android.core.lectio.session.SharedPrefsLastSchoolStore
 import okhttp3.OkHttpClient
@@ -56,6 +58,11 @@ object LectioModule {
 
     @Provides
     @Singleton
+    fun provideSessionActivityStore(@ApplicationContext context: Context): SessionActivityStore =
+        SharedPrefsSessionActivityStore(context)
+
+    @Provides
+    @Singleton
     fun providePriorityRequestLimiter(): PriorityRequestLimiter = PriorityRequestLimiter()
 
     /**
@@ -72,7 +79,12 @@ object LectioModule {
             .writeTimeout(30, TimeUnit.SECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
-            .retryOnConnectionFailure(true)
+            // No transport-level silent retries: if Lectio already processed a request that
+            // re-established the session (rotating autologinkeyV2) and the connection dropped
+            // before we read the response, an automatic resend presents the consumed key and
+            // trips Lectio's reuse detector. LectioHttpEngine owns retries and re-reads the
+            // credential store before each attempt.
+            .retryOnConnectionFailure(false)
             // Explicitly no cookie jar — we inject Cookie header ourselves.
             .cookieJar(okhttp3.CookieJar.NO_COOKIES)
 

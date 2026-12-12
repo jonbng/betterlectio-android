@@ -3,6 +3,7 @@ package dk.betterlectio.android.core.analytics
 import android.content.Context
 import android.os.SystemClock
 import com.posthog.PostHog
+import dk.betterlectio.android.core.lectio.session.SessionEvents
 import dk.betterlectio.android.BuildConfig
 import dk.betterlectio.android.core.model.Student
 import java.util.UUID
@@ -148,19 +149,33 @@ object AppAnalytics {
         )
     }
 
-    fun captureSessionLost(student: Student, detectionSource: String) {
+    fun captureSessionLost(
+        student: Student,
+        detectionSource: String,
+        diagnostics: SessionEvents.SessionDiagnostics? = null,
+    ) {
         if (BuildConfig.ADMIN_BUILD || student.isDemo) return
+        val properties = mutableMapOf<String, Any>(
+            "school_id" to student.gymId.toString(),
+            "school_name" to (student.schoolName ?: ""),
+            "detection_source" to detectionSource,
+            "incident_id" to UUID.randomUUID().toString(),
+            "end_type" to "involuntary",
+            "session_expired" to true,
+            "platform" to "android",
+        )
+        // Session-lifetime diagnostics (no cookie values): how long since Lectio last
+        // answered, since the autologin key last rotated, and whether Lectio explicitly
+        // cleared the key (its reuse detector).
+        diagnostics?.let { d ->
+            d.idleMinutes?.let { properties["idle_minutes"] = it }
+            d.minutesSinceAutologinRotation?.let { properties["minutes_since_autologin_rotation"] = it }
+            properties["session_likely_stale"] = d.sessionLikelyStale
+            properties["autologin_revoked"] = d.autologinRevoked
+        }
         PostHog.capture(
             event = Event.AUTH_SESSION_LOST,
-            properties = mapOf(
-                "school_id" to student.gymId.toString(),
-                "school_name" to (student.schoolName ?: ""),
-                "detection_source" to detectionSource,
-                "incident_id" to UUID.randomUUID().toString(),
-                "end_type" to "involuntary",
-                "session_expired" to true,
-                "platform" to "android",
-            ),
+            properties = properties,
         )
         setAuthenticatedStateMarker(false)
         flush()

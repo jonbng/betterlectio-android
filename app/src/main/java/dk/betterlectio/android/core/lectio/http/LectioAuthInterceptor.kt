@@ -11,6 +11,15 @@ import okhttp3.Response
  * Coil (and any other client) uses a separate OkHttp stack from [LectioHttpEngine],
  * so authenticated assets like `GetImage.aspx` need this interceptor — Lectio rejects
  * unauthenticated image fetches with empty/login HTML.
+ *
+ * Session safety: these requests run in parallel, outside [PriorityRequestLimiter], and
+ * their `Set-Cookie` responses are never persisted. If one of them carried
+ * `autologinkeyV2` while the ASP.NET session was stale, Lectio would rotate the autologin
+ * key in a response we throw away (or see the same key presented twice in parallel with
+ * the engine's request) and its reuse detector would log the user out everywhere.
+ * So only the short session cookie (+ non-primary cookies) is attached here: a stale
+ * session just yields a failed image, never a rotation. The engine is the only code path
+ * allowed to present the autologin key.
  */
 class LectioAuthInterceptor(
     private val credentialStore: CredentialStore,
@@ -46,7 +55,7 @@ class LectioAuthInterceptor(
         val student = credentialStore.loadStudent() ?: return null
         if (student.isDemo) return null
         val credentials = credentialStore.loadCredentials(student.studentId) ?: return null
-        val header = CookieHeaderBuilder.build(credentials)
+        val header = CookieHeaderBuilder.build(credentials.withoutAutologinKey())
         return header.takeIf { it.isNotBlank() }
     }
 

@@ -42,6 +42,15 @@ data class LectioCredentials(
         )
     }
 
+    /**
+     * Copy for side channels that must never trigger an autologin rotation (e.g. image
+     * loads outside the engine's serial gate). See [dk.betterlectio.android.core.lectio.http.LectioAuthInterceptor].
+     */
+    fun withoutAutologinKey(): LectioCredentials {
+        val extras = additionalCookies.toMutableMap().apply { remove(COOKIE_AUTOLOGIN) }
+        return copy(autologinkey = "", additionalCookies = extras)
+    }
+
     fun seededIsLoggedIn(): LectioCredentials {
         if (additionalCookies.containsKey(COOKIE_IS_LOGGED_IN)) return this
         return copy(

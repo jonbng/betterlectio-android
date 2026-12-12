@@ -10,8 +10,11 @@ import dk.betterlectio.android.core.lectio.model.LectioRequest
 import dk.betterlectio.android.core.lectio.model.LectioResponse
 import dk.betterlectio.android.core.lectio.scrape.LectioHtml
 import dk.betterlectio.android.core.lectio.session.CredentialStore
+import dk.betterlectio.android.core.lectio.session.InMemorySessionActivityStore
+import dk.betterlectio.android.core.lectio.session.SessionActivityStore
 import dk.betterlectio.android.core.lectio.session.SessionEvents
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -33,6 +36,21 @@ import kotlin.random.Random
 /**
  * Core Lectio HTTP loop: serial + cooldown, manual redirects, cookie merge, retries.
  *
+ * ## Session lock (why everything here is serial)
+ * Lectio's `autologinkeyV2` is a rotating, single-use credential. When the short
+ * `ASP.NET_SessionId` has idled out (~60 min), the next request makes Lectio consume the
+ * autologin key, open a new session and answer with a *new* key. If any request presents the
+ * consumed key afterwards — a parallel request that read the jar before the rotation, a
+ * silent transport retry, a replay after a lost response — Lectio's reuse detector answers
+ * `autologinkeyV2=` (empty) and revokes the login everywhere: the user has to redo MitID.
+ *
+ * So: [PriorityRequestLimiter] is a global session lock (exactly one Lectio request in flight),
+ * every attempt re-reads the credential store inside the lock, every hop's `Set-Cookie` is
+ * persisted synchronously before the lock is released, and the attempt itself is
+ * [NonCancellable] so a cancelled caller cannot abandon a response that carries a rotation.
+ * The only other Lectio traffic (Coil images, [LectioAuthInterceptor]) never carries the
+ * autologin key.
+ *
  * iOS parity: LectioHTTPClient.performRequest / performSingleAttempt
  */
 data class LectioEngineResult(
@@ -46,6 +64,7 @@ class LectioHttpEngine @Inject constructor(
     private val credentialStore: CredentialStore,
     private val sessionEvents: SessionEvents,
     private val limiter: PriorityRequestLimiter,
+    private val activityStore: SessionActivityStore = InMemorySessionActivityStore(),
 ) {
     private val maxRedirects = 5
     private val maxAttempts = 3
@@ -61,6 +80,11 @@ class LectioHttpEngine @Inject constructor(
         var lastError: LectioError = LectioError.Unknown("No response")
         var recoveryTrigger: String? = null
         var recoveryStartedAt = 0L
+        val signals = AttemptSignals()
+        val studentIdForActivity = request.studentId
+        val lastVerifiedAtStart = studentIdForActivity?.let { activityStore.lastVerifiedAtMs(it) }
+        val staleAtStart = studentIdForActivity != null &&
+            SessionActivityStore.isLikelyStale(lastVerifiedAtStart)
 
         var attemptIndex = 0
         while (attemptIndex < maxAttempts) {
@@ -72,9 +96,16 @@ class LectioHttpEngine @Inject constructor(
                     val fresh = request.studentId
                         ?.let { credentialStore.loadCredentials(it) }
                         ?: currentCredentials
-                    when (val outcome = performSingleAttempt(request, fresh)) {
+                    // A stale session means this request will make Lectio rotate the
+                    // autologin key. Never abandon it half-way: the rotated cookies must be
+                    // merged and persisted even if the caller has gone away.
+                    val outcome = withContext(NonCancellable) {
+                        performSingleAttempt(request, fresh, signals)
+                    }
+                    when (outcome) {
                         is SingleAttemptOutcome.Success -> {
                             currentCredentials = outcome.credentials
+                            studentIdForActivity?.let { activityStore.markVerified(it) }
                             recoveryTrigger?.let { trigger ->
                                 sessionEvents.emitSessionRecovery(
                                     trigger,
@@ -93,7 +124,9 @@ class LectioHttpEngine @Inject constructor(
             } catch (failure: AttemptFailure) {
                 val canRecover = request.studentId != null &&
                     (failure.error is LectioError.InvalidCredentials || failure.error is LectioError.SessionExpired)
-                if (canRecover && recoveryTrigger == null) {
+                // Lectio answered `autologinkeyV2=` (empty): its reuse detector has revoked the
+                // key. Presenting it again cannot help, so skip the recovery attempt.
+                if (canRecover && recoveryTrigger == null && !signals.autologinRevoked) {
                     val trigger = failure.detectionSource ?: "http_invalid_credentials"
                     recoveryTrigger = trigger
                     recoveryStartedAt = System.nanoTime()
@@ -105,15 +138,19 @@ class LectioHttpEngine @Inject constructor(
                     attemptIndex--
                     continue
                 }
-                if (canRecover && recoveryTrigger != null) {
-                    val recovery = SessionEvents.SessionRecovery(
-                        trigger = recoveryTrigger,
-                        outcome = "failure",
-                        durationMs = (System.nanoTime() - recoveryStartedAt) / 1_000_000,
-                    )
+                if (canRecover) {
+                    val trigger = recoveryTrigger ?: (failure.detectionSource ?: "http_invalid_credentials")
+                    val recovery = recoveryTrigger?.let {
+                        SessionEvents.SessionRecovery(
+                            trigger = it,
+                            outcome = "failure",
+                            durationMs = (System.nanoTime() - recoveryStartedAt) / 1_000_000,
+                        )
+                    }
                     sessionEvents.emitSessionExpired(
-                        "${recoveryTrigger}_recovery_failed",
+                        "${trigger}_recovery_failed",
                         recovery,
+                        diagnostics(request.studentId!!, lastVerifiedAtStart, staleAtStart, signals),
                     )
                     throw LectioError.SessionExpired
                 }
@@ -192,6 +229,27 @@ class LectioHttpEngine @Inject constructor(
         ) : SingleAttemptOutcome()
     }
 
+    /** Signals observed across all attempts of one [execute] call. */
+    private class AttemptSignals {
+        @Volatile var autologinRevoked: Boolean = false
+    }
+
+    private fun diagnostics(
+        studentId: String,
+        lastVerifiedAtStart: Long?,
+        staleAtStart: Boolean,
+        signals: AttemptSignals,
+    ): SessionEvents.SessionDiagnostics {
+        val now = System.currentTimeMillis()
+        return SessionEvents.SessionDiagnostics(
+            idleMinutes = lastVerifiedAtStart?.let { (now - it) / 60_000 },
+            minutesSinceAutologinRotation = activityStore.lastAutologinRotationAtMs(studentId)
+                ?.let { (now - it) / 60_000 },
+            sessionLikelyStale = staleAtStart,
+            autologinRevoked = signals.autologinRevoked,
+        )
+    }
+
     private class AttemptFailure(
         val error: LectioError,
         val detectionSource: String?,
@@ -200,6 +258,7 @@ class LectioHttpEngine @Inject constructor(
     private fun performSingleAttempt(
         request: LectioRequest,
         credentials: LectioCredentials,
+        signals: AttemptSignals,
     ): SingleAttemptOutcome {
         var currentCredentials = credentials
         var currentUrl = request.url
@@ -246,7 +305,12 @@ class LectioHttpEngine @Inject constructor(
                 .build()
 
             client.newCall(okRequest).execute().use { response ->
-                currentCredentials = mergeCookiesFromResponse(response, currentCredentials, request.studentId)
+                currentCredentials = mergeCookiesFromResponse(
+                    response,
+                    currentCredentials,
+                    request.studentId,
+                    signals,
+                )
 
                 when (response.code) {
                     in 200..299 -> {
@@ -325,16 +389,24 @@ class LectioHttpEngine @Inject constructor(
         response: Response,
         current: LectioCredentials,
         studentId: String?,
+        signals: AttemptSignals,
     ): LectioCredentials {
         val setCookies = response.headers("Set-Cookie")
         if (setCookies.isEmpty()) return current
         val host = response.request.url.host
+        if (LectioCookieJar.containsAutologinRevocation(setCookies, host)) {
+            Timber.w("Lectio cleared autologinkeyV2 (reuse detector / revoked login)")
+            signals.autologinRevoked = true
+        }
         val updated = LectioCookieJar.mergeSetCookies(current, setCookies, host) ?: return current
         if (studentId != null) {
             try {
                 credentialStore.updateCredentials(updated, studentId)
             } catch (e: Exception) {
                 Timber.e(e, "Failed to persist rotated credentials")
+            }
+            if (updated.autologinkey != current.autologinkey) {
+                activityStore.markAutologinRotated(studentId)
             }
         }
         if (BuildConfig.DEBUG) {

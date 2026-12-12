@@ -461,7 +461,7 @@ class AuthSessionInstaller @Inject constructor(
             ?: return ColdStartResult.Dead
 
         return try {
-            val result = engine.execute(
+            engine.execute(
                 LectioRequest(
                     url = LectioUrls.buildUrl(student.gymId, "SkemaNy.aspx"),
                     method = "GET",
@@ -470,8 +470,10 @@ class AuthSessionInstaller @Inject constructor(
                 ),
                 credentials,
             )
-            // Persist post-probe rotations (iOS updates keychain on success).
-            credentialStore.saveCredentials(result.credentials, student.studentId)
+            // The engine already persisted every hop's Set-Cookie inside the session lock.
+            // Writing `result.credentials` again here, after the lock is released, could
+            // overwrite a newer rotation from a request that ran in between and make us
+            // replay a consumed autologin key later.
             ColdStartResult.Ok
         } catch (_: LectioError.SessionExpired) {
             ColdStartResult.Dead

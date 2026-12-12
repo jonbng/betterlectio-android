@@ -104,7 +104,12 @@ class EncryptedCredentialStore(
     private inline fun write(fallback: () -> Unit, crossinline block: SharedPreferences.Editor.() -> Unit) {
         val p = prefs ?: return fallback()
         try {
-            if (!p.edit().apply(block).commit()) Timber.e("Secure credential write was not committed")
+            // Synchronous commit, retried once: Lectio rotates autologinkeyV2 and invalidates
+            // the previous value server-side, so a lost write means the next launch replays a
+            // consumed key and Lectio's reuse detector logs the student out.
+            if (!p.edit().apply(block).commit() && !p.edit().apply(block).commit()) {
+                Timber.e("Secure credential write was not committed")
+            }
         } catch (e: Exception) {
             Timber.e(e, "Secure credential write failed")
         }
