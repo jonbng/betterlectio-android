@@ -6,7 +6,8 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Structural check that EncryptedCredentialStore fails closed (no plaintext fallback).
+ * Structural check that EncryptedCredentialStore fails closed (no plaintext fallback),
+ * recovers from a corrupted store instead of crashing, and commits writes synchronously.
  */
 class CredentialStoreSecurityTest {
 
@@ -25,12 +26,22 @@ class CredentialStoreSecurityTest {
             src.contains("_fallback") && src.contains("MODE_PRIVATE") &&
                 src.contains("falling back to private prefs"),
         )
-        assertTrue(
-            "must throw when EncryptedSharedPreferences fails",
-            src.contains("refusing plaintext fallback") ||
-                src.contains("Secure credential storage unavailable"),
+        assertFalse(
+            "must never open plaintext SharedPreferences for credentials",
+            src.contains("getSharedPreferences(") || src.contains("MODE_PRIVATE"),
         )
-        assertTrue(src.contains("IllegalStateException"))
+        assertTrue(
+            "must document the fail-closed policy",
+            src.contains("refusing plaintext fallback"),
+        )
+        assertTrue(
+            "corrupted store must be reset (logged out), not crash at launch",
+            src.contains("deleteSharedPreferences(PREFS_FILE)") && !src.contains("throw IllegalStateException"),
+        )
+        assertTrue(
+            "credential writes must be synchronous (commit), not apply()/edit {}",
+            src.contains(".commit()") && !src.contains(".apply()") && !src.contains("prefs.edit {"),
+        )
     }
 
     @Test
