@@ -129,6 +129,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import dk.betterlectio.android.R
 import dk.betterlectio.android.core.i18n.asString
+import dk.betterlectio.android.core.i18n.lenientStringResource
 import dk.betterlectio.android.feature.absence.AbsenceChartSeries
 import dk.betterlectio.android.feature.absence.AbsenceOverview
 import dk.betterlectio.android.feature.absence.AbsencePresentation
@@ -793,7 +794,7 @@ fun MoreScreen(
                     AppListRow {
                         AppListPrimary(s.team, emphasized = true)
                         AppListSecondary(
-                            stringResource(
+                            lenientStringResource(
                                 R.string.module_stats_line,
                                 formatModuleNumber(s.total),
                                 formatModuleNumber(s.norm),
@@ -801,7 +802,7 @@ fun MoreScreen(
                             ),
                         )
                         AppListSecondary(
-                            stringResource(
+                            lenientStringResource(
                                 R.string.module_stats_teaching_line,
                                 formatModuleNumber(s.teachingHeld),
                                 formatModuleNumber(s.teachingPlanned),
@@ -809,7 +810,7 @@ fun MoreScreen(
                         )
                         if (s.otherHeld != null || s.otherPlanned != null) {
                             AppListSecondary(
-                                stringResource(
+                                lenientStringResource(
                                     R.string.module_stats_other_line,
                                     formatModuleNumber(s.otherHeld),
                                     formatModuleNumber(s.otherPlanned),
