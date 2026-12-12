@@ -17,6 +17,8 @@ import dk.betterlectio.android.core.lectio.http.PriorityRequestLimiter
 import dk.betterlectio.android.core.lectio.session.CredentialStore
 import dk.betterlectio.android.core.lectio.session.EncryptedCredentialStore
 import dk.betterlectio.android.core.lectio.session.LastSchoolStore
+import dk.betterlectio.android.core.lectio.session.SessionActivityStore
+import dk.betterlectio.android.core.lectio.session.SharedPrefsSessionActivityStore
 import dk.betterlectio.android.core.lectio.session.SessionExternalWiper
 import dk.betterlectio.android.core.lectio.session.SharedPrefsLastSchoolStore
 import okhttp3.OkHttpClient
@@ -53,6 +55,11 @@ object LectioModule {
     @Singleton
     fun provideCredentialStore(@ApplicationContext context: Context): CredentialStore =
         EncryptedCredentialStore(context)
+
+    @Provides
+    @Singleton
+    fun provideSessionActivityStore(@ApplicationContext context: Context): SessionActivityStore =
+        SharedPrefsSessionActivityStore(context)
 
     @Provides
     @Singleton

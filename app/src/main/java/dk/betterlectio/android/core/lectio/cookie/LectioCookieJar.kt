@@ -76,6 +76,16 @@ object LectioCookieJar {
         return if (next == current.seededIsLoggedIn()) null else next
     }
 
+    /**
+     * True when Lectio answered with an empty `autologinkeyV2` — its signal that the presented
+     * autologin key was rejected (reuse detection on a consumed key, or a revoked login).
+     */
+    fun containsAutologinRevocation(setCookieHeaders: List<String>, responseHost: String?): Boolean {
+        if (!isLikelyLectioHost(responseHost)) return false
+        return SetCookieParser.parse(setCookieHeaders, responseHost)
+            .any { it.name == COOKIE_AUTOLOGIN && it.value.isEmpty() }
+    }
+
     private fun isLikelyLectioHost(host: String?): Boolean {
         if (host.isNullOrBlank()) return false
         return host.contains("lectio.dk", ignoreCase = true)
