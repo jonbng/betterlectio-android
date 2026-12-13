@@ -42,60 +42,78 @@ object DemoData {
         School(517, "Nørre Gymnasium"),
     )
 
+    // A full, realistic gymnasium week (4 modules a day) so the demo looks like a
+    // real school week for App Review and marketing screenshots.
+    private data class DemoLesson(
+        val module: Int,
+        val title: String,
+        val team: String,
+        val teacher: String,
+        val room: String,
+        val status: EventStatus = EventStatus.NORMAL,
+        val homework: String? = null,
+    )
+
+    private val moduleTimes = listOf(
+        LocalTime.of(8, 10) to LocalTime.of(9, 50),
+        LocalTime.of(10, 5) to LocalTime.of(11, 45),
+        LocalTime.of(12, 25) to LocalTime.of(14, 5),
+        LocalTime.of(14, 15) to LocalTime.of(15, 55),
+    )
+
+    private val demoWeek: List<List<DemoLesson>> = listOf(
+        // Mandag
+        listOf(
+            DemoLesson(0, "Dansk A", "2c DA", "Astrid Madsen", "25", homework = "Læs «Ved vejen», kap. 1–3"),
+            DemoLesson(1, "Matematik A", "2c Ma", "Peter Rasmussen", "25", homework = "Opgave 4.12–4.18"),
+            DemoLesson(2, "Engelsk B", "2c En", "Sofie Overgaard", "23"),
+        ),
+        // Tirsdag
+        listOf(
+            DemoLesson(0, "Kemi B", "2c Ke", "Victor Jørgensen", "VC-Rømer", homework = "Forbered titrering"),
+            DemoLesson(1, "Dansk A", "2c DA", "Astrid Madsen", "28", status = EventStatus.CHANGED),
+            DemoLesson(2, "Historie A", "2c HI", "Line Hansen", "25", homework = "Læs s. 112–128"),
+            DemoLesson(3, "Idræt C", "2c id", "Niels Christoffersen", "HAL"),
+        ),
+        // Onsdag
+        listOf(
+            DemoLesson(0, "Kemi B", "2c Ke", "Victor Jørgensen", "VC-Dam", status = EventStatus.CHANGED),
+            DemoLesson(1, "Tysk B", "2c Ty", "Mikkel Christensen", "26", homework = "Gloser til lektion 6"),
+            DemoLesson(2, "Engelsk B", "2c En", "Sofie Overgaard", "23", status = EventStatus.CANCELLED),
+            DemoLesson(3, "Matematik A", "2c Ma", "Peter Rasmussen", "25"),
+        ),
+        // Torsdag
+        listOf(
+            DemoLesson(0, "Historie A", "2c HI", "Line Hansen", "25"),
+            DemoLesson(1, "Dansk A", "2c DA", "Astrid Madsen", "25"),
+            DemoLesson(2, "Mediefag C", "2c me", "Ella Christensen", "SH1"),
+            DemoLesson(3, "Fysik B", "2c fy", "Karen Bach", "VC-Bohr", homework = "Rapport: frit fald"),
+        ),
+        // Fredag
+        listOf(
+            DemoLesson(0, "Mediefag C", "2c me", "Ella Christensen", "SH1"),
+            DemoLesson(1, "Samfundsfag B", "2c sa", "Mathias Henriksen", "25"),
+            DemoLesson(2, "Matematik A", "2c Ma", "Peter Rasmussen", "25"),
+        ),
+    )
+
     fun scheduleWeek(year: Int, week: Int): ScheduleWeek {
         val monday = LectioDateUtils.weekStart(year, week)
-        val today = LocalDate.now()
         val days = (0..4).map { offset ->
             val date = monday.plusDays(offset.toLong())
-            val events = if (date == today || offset == today.dayOfWeek.value - 1) {
-                listOf(
-                    ScheduleEvent(
-                        id = "demo1-$offset",
-                        title = "Matematik A",
-                        team = "Ma A",
-                        teacher = "Jens Jensen",
-                        room = "201",
-                        status = EventStatus.NORMAL,
-                        start = LocalDateTime.of(date, LocalTime.of(8, 15)),
-                        end = LocalDateTime.of(date, LocalTime.of(9, 15)),
-                        date = date,
-                        homework = "Opg. 12–15",
-                    ),
-                    ScheduleEvent(
-                        id = "demo2-$offset",
-                        title = "Dansk A",
-                        team = "Da A",
-                        teacher = "Anne Andersen",
-                        room = "105",
-                        status = if (offset == 1) EventStatus.CHANGED else EventStatus.NORMAL,
-                        start = LocalDateTime.of(date, LocalTime.of(9, 25)),
-                        end = LocalDateTime.of(date, LocalTime.of(10, 25)),
-                        date = date,
-                    ),
-                    ScheduleEvent(
-                        id = "demo3-$offset",
-                        title = "Fysik B",
-                        team = "Fy B",
-                        teacher = "Peter Petersen",
-                        room = "Lab 1",
-                        status = if (offset == 2) EventStatus.CANCELLED else EventStatus.NORMAL,
-                        start = LocalDateTime.of(date, LocalTime.of(10, 45)),
-                        end = LocalDateTime.of(date, LocalTime.of(11, 45)),
-                        date = date,
-                    ),
-                )
-            } else {
-                listOf(
-                    ScheduleEvent(
-                        id = "demo-x-$offset",
-                        title = "Historie B",
-                        team = "Hi B",
-                        teacher = "Mette Madsen",
-                        room = "312",
-                        start = LocalDateTime.of(date, LocalTime.of(8, 15)),
-                        end = LocalDateTime.of(date, LocalTime.of(9, 15)),
-                        date = date,
-                    ),
+            val events = demoWeek[offset].map { l ->
+                val (start, end) = moduleTimes[l.module]
+                ScheduleEvent(
+                    id = "demo-$year-$week-$offset-${l.module}",
+                    title = l.title,
+                    team = l.team,
+                    teacher = l.teacher,
+                    room = l.room,
+                    status = l.status,
+                    start = LocalDateTime.of(date, start),
+                    end = LocalDateTime.of(date, end),
+                    date = date,
+                    homework = l.homework,
                 )
             }
             ScheduleDay(date, events)
@@ -115,8 +133,56 @@ object DemoData {
         MessageThread(
             id = "m2",
             topic = "Aflevering i matematik udsat",
-            sender = "Jens Jensen",
+            sender = "Peter Rasmussen",
             dateChanged = LocalDateTime.now().minusDays(1),
+            folderId = MessageFolder.INBOX.id,
+            unread = false,
+        ),
+        MessageThread(
+            id = "m3",
+            topic = "Ekskursion til Christiansborg fredag",
+            sender = "Line Hansen",
+            dateChanged = LocalDateTime.now().minusDays(2),
+            folderId = MessageFolder.UNREAD.id,
+            unread = true,
+        ),
+        MessageThread(
+            id = "m4",
+            topic = "Ændret lokale i morgen: Dansk i 28",
+            sender = "Astrid Madsen",
+            dateChanged = LocalDateTime.now().minusDays(3),
+            folderId = MessageFolder.INBOX.id,
+            unread = false,
+        ),
+        MessageThread(
+            id = "m5",
+            topic = "Husk idrætstøj tirsdag",
+            sender = "Niels Christoffersen",
+            dateChanged = LocalDateTime.now().minusDays(4),
+            folderId = MessageFolder.INBOX.id,
+            unread = false,
+        ),
+        MessageThread(
+            id = "m6",
+            topic = "Studieretningsdag for 1.g",
+            sender = "Studievejledningen",
+            dateChanged = LocalDateTime.now().minusDays(6),
+            folderId = MessageFolder.INBOX.id,
+            unread = false,
+        ),
+        MessageThread(
+            id = "m7",
+            topic = "Gruppeinddeling til kemirapport",
+            sender = "Victor Jørgensen",
+            dateChanged = LocalDateTime.now().minusDays(8),
+            folderId = MessageFolder.INBOX.id,
+            unread = false,
+        ),
+        MessageThread(
+            id = "m8",
+            topic = "Fællessamling i hallen onsdag",
+            sender = "Rektor",
+            dateChanged = LocalDateTime.now().minusDays(10),
             folderId = MessageFolder.INBOX.id,
             unread = false,
         ),
