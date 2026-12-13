@@ -3,6 +3,7 @@ package dk.betterlectio.android.feature.schedule
 import dk.betterlectio.android.core.lectio.scrape.AspNetForm
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
+import org.jsoup.nodes.TextNode
 
 /**
  * Lesson detail page (aktivitetforside2.aspx).
@@ -12,6 +13,7 @@ import org.jsoup.nodes.Element
  * Participants are **not** on this page — load via [DirectoryRepository.loadMembers] using [LessonDetail.holdId].
  */
 object LessonDetailParser {
+    private val HOMEWORK_TEXT_KINDS = setOf("heading", "paragraph", "note")
 
     fun parse(html: String, eventId: String, fallbackTitle: String = ""): LessonDetail {
         val doc = Jsoup.parse(html)
@@ -46,7 +48,7 @@ object LessonDetailParser {
         }
 
         val homework = blocks
-            .filter { it.isHomework && it.kind != "heading" && it.kind != "divider" }
+            .filter { it.isHomework && it.kind in HOMEWORK_TEXT_KINDS }
             .joinToString("\n") { it.text }
             .ifBlank { null }
 
@@ -85,18 +87,19 @@ object LessonDetailParser {
         blocks: MutableList<LessonContentBlock>,
         resources: MutableList<LessonResource>,
     ) {
-        var sectionIsHomework = true // iOS default before first heading
+        // Section headings ("Lektier" / "Øvrigt indhold") are authoritative, like the
+        // extension's parseContentSections. Before any heading, items default to
+        // homework and the doc-homework icon may decide (iOS parity).
+        var sectionIsHomework = true
+        var sectionKnown = false
         var sawAch = false
 
         for (child in inlineDiv.children()) {
             val sectionHeading = child.selectFirst("h1.ls-paper-section-heading")
             if (sectionHeading != null) {
-                val headingText = sectionHeading.text().trim()
-                when {
-                    headingText.equals("Lektier", ignoreCase = true) -> sectionIsHomework = true
-                    headingText.equals("Øvrigt indhold", ignoreCase = true) -> sectionIsHomework = false
-                    headingText.contains("Lektier", ignoreCase = true) -> sectionIsHomework = true
-                    headingText.contains("Øvrigt", ignoreCase = true) -> sectionIsHomework = false
+                sectionHeadingIsHomework(sectionHeading.text())?.let {
+                    sectionIsHomework = it
+                    sectionKnown = true
                 }
                 continue
             }
@@ -107,7 +110,7 @@ object LessonDetailParser {
                     ?: child.selectFirst("article")
                 if (article != null) {
                     sawAch = true
-                    parseArticle(article, blocks, resources, sectionIsHomework)
+                    parseArticle(article, blocks, resources, sectionIsHomework, sectionKnown)
                 }
                 continue
             }
@@ -118,7 +121,7 @@ object LessonDetailParser {
                     ?: child.selectFirst("article")
                 if (article != null) {
                     sawAch = true
-                    parseArticle(article, blocks, resources, isHomework = false)
+                    parseArticle(article, blocks, resources, isHomework = false, sectionKnown = true)
                 }
             }
         }
@@ -131,14 +134,14 @@ object LessonDetailParser {
                 when {
                     tag.matches(Regex("h[1-6]")) || child.hasClass("section-header") ||
                         child.hasClass("ls-paper-section-heading") -> {
-                        when {
-                            text.contains("Lektier", ignoreCase = true) -> sectionIsHomework = true
-                            text.contains("Øvrigt", ignoreCase = true) -> sectionIsHomework = false
+                        sectionHeadingIsHomework(text)?.let {
+                            sectionIsHomework = it
+                            sectionKnown = true
                         }
                     }
                     tag == "article" || child.hasClass("ls-paper") || child.hasClass("activity-content") ||
                         child.hasClass("lc-display-fragment") -> {
-                        parseArticle(child, blocks, resources, sectionIsHomework)
+                        parseArticle(child, blocks, resources, sectionIsHomework, sectionKnown)
                     }
                 }
             }
@@ -149,9 +152,20 @@ object LessonDetailParser {
                     } else {
                         article.selectFirst("article") ?: article
                     }
-                    parseArticle(root, blocks, resources, sectionIsHomework)
+                    parseArticle(root, blocks, resources, sectionIsHomework, sectionKnown)
                 }
             }
+        }
+    }
+
+    /** `true` = Lektier, `false` = Øvrigt indhold / præsentation, `null` = not a section heading we know. */
+    private fun sectionHeadingIsHomework(text: String): Boolean? {
+        val t = text.trim()
+        return when {
+            t.contains("Øvrigt", ignoreCase = true) -> false
+            t.contains("Præsentation", ignoreCase = true) -> false
+            t.contains("Lektier", ignoreCase = true) || t.contains("Lektie", ignoreCase = true) -> true
+            else -> null
         }
     }
 
@@ -160,38 +174,32 @@ object LessonDetailParser {
         blocks: MutableList<LessonContentBlock>,
         resources: MutableList<LessonResource>,
         isHomework: Boolean = false,
+        sectionKnown: Boolean = false,
     ) {
-        val hasHwStyle = article.selectFirst("[style*=doc-homework]") != null
-        val hasNotHwStyle = article.selectFirst("[style*=doc-not-homework]") != null
-        val articleHw = when {
-            article.className().contains("doc-not-homework") || hasNotHwStyle -> false
-            article.className().contains("doc-homework") || (hasHwStyle && !hasNotHwStyle) -> true
-            else -> isHomework
+        // The section heading decides (dcd0b3cb: Lektier and Øvrigt indhold swapped).
+        // Only without a heading do we fall back to Lectio's doc icon on the item.
+        val articleHw = if (sectionKnown) {
+            isHomework
+        } else {
+            val hasHwStyle = article.selectFirst("[style*=doc-homework]") != null
+            val hasNotHwStyle = article.selectFirst("[style*=doc-not-homework]") != null
+            when {
+                article.className().contains("doc-not-homework") || hasNotHwStyle -> false
+                article.className().contains("doc-homework") || hasHwStyle -> true
+                else -> isHomework
+            }
         }
 
-        // Prefer title header (iOS: h2[id*=titleHeader] or first h1 with homework icon)
-        val titleEl = article.selectFirst("h2[id*=titleHeader]")
-            ?: article.selectFirst("h1[id], h1")
-        titleEl?.text()?.trim()?.takeIf { it.isNotEmpty() }?.let { t ->
-            blocks += LessonContentBlock("heading", t, isHomework = articleHw)
-        }
+        // Walk the article in document order so every text run is kept (b853249d:
+        // text outside <p>, e.g. CKEditor divs or bare text after <br>, was dropped)
+        // and headings/notes stay where the teacher put them.
+        ArticleWalker(articleHw, blocks).walk(article)
 
-        article.select("h1, h2, h3, h4, .ls-paper-header").forEach { h ->
-            if (h === titleEl) return@forEach
-            val t = h.text().trim()
-            if (t.isNotEmpty()) blocks += LessonContentBlock("heading", t, isHomework = articleHw)
-        }
-        article.select("p, .ls-paper-content, li").forEach { p ->
-            val t = p.text().trim()
-            if (t.isNotEmpty()) blocks += LessonContentBlock("paragraph", t, isHomework = articleHw)
-        }
-        article.select("blockquote, [data-lc-role=note]").forEach { b ->
-            val t = b.text().trim()
-            if (t.isNotEmpty()) blocks += LessonContentBlock("note", t, isHomework = articleHw)
-        }
         article.select("a[href]").forEach { a ->
             val href = a.attr("href")
-            if (href.isBlank()) return@forEach
+            if (href.isBlank() || href.startsWith("#") || href.startsWith("javascript:", ignoreCase = true)) {
+                return@forEach
+            }
             resources += LessonResource(
                 title = a.text().trim().ifBlank { href },
                 url = absoluteUrl(href),
@@ -200,18 +208,104 @@ object LessonDetailParser {
                     href.contains("document", ignoreCase = true),
             )
         }
-        article.select("img[src]").forEach { img ->
-            val src = img.attr("src")
-            if (src.isBlank() || src.contains("/lectio/img/", ignoreCase = true)) return@forEach
-            blocks += LessonContentBlock(
-                kind = "image",
-                text = img.attr("alt").ifBlank { "Billede" },
-                url = absoluteUrl(src),
-                isHomework = articleHw,
-            )
+    }
+
+    /**
+     * Turns an article's DOM into ordered [LessonContentBlock]s. Inline runs (text,
+     * links, formatting) between block boundaries become one paragraph; a run made
+     * only of link text is dropped because the link is listed under resources.
+     */
+    private class ArticleWalker(
+        private val isHomework: Boolean,
+        private val blocks: MutableList<LessonContentBlock>,
+    ) {
+        private val buffer = StringBuilder()
+        private var bufferHasPlainText = false
+
+        fun walk(root: Element) {
+            visitChildren(root, insideLink = false)
+            flush()
         }
-        article.select("hr").forEach {
-            blocks += LessonContentBlock("divider", "", isHomework = articleHw)
+
+        private fun visitChildren(el: Element, insideLink: Boolean) {
+            for (node in el.childNodes()) {
+                when (node) {
+                    is TextNode -> appendInline(node.text(), plain = !insideLink)
+                    is Element -> visit(node, insideLink)
+                }
+            }
+        }
+
+        private fun visit(el: Element, insideLink: Boolean) {
+            val tag = el.tagName().lowercase()
+            when {
+                tag in SKIP_TAGS -> Unit
+                tag == "br" -> flush()
+                tag.matches(HEADING_TAG) || el.hasClass("ls-paper-header") -> {
+                    flush()
+                    add("heading", el.text())
+                }
+                tag == "blockquote" || el.attr("data-lc-role") == "note" -> {
+                    flush()
+                    add("note", el.text())
+                }
+                tag == "img" -> {
+                    val src = el.attr("src")
+                    if (src.isBlank() || src.contains("/lectio/img/", ignoreCase = true)) return
+                    flush()
+                    blocks += LessonContentBlock(
+                        kind = "image",
+                        text = el.attr("alt").ifBlank { "Billede" },
+                        url = absoluteUrl(src),
+                        isHomework = isHomework,
+                    )
+                }
+                tag == "hr" -> {
+                    flush()
+                    blocks += LessonContentBlock("divider", "", isHomework = isHomework)
+                }
+                tag in INLINE_TAGS && el.selectFirst(BLOCKISH) == null -> {
+                    visitChildren(el, insideLink = insideLink || tag == "a")
+                }
+                else -> {
+                    // Block container (p, li, div, td, ul, a wrapping an image, …)
+                    flush()
+                    visitChildren(el, insideLink = insideLink || tag == "a")
+                    flush()
+                }
+            }
+        }
+
+        private fun appendInline(text: String, plain: Boolean) {
+            if (text.isBlank()) {
+                if (buffer.isNotEmpty() && !buffer.endsWith(" ")) buffer.append(' ')
+                return
+            }
+            buffer.append(text)
+            if (plain) bufferHasPlainText = true
+        }
+
+        private fun flush() {
+            val text = buffer.toString().replace(WHITESPACE, " ").trim()
+            if (text.isNotEmpty() && bufferHasPlainText) add("paragraph", text)
+            buffer.setLength(0)
+            bufferHasPlainText = false
+        }
+
+        private fun add(kind: String, raw: String) {
+            val text = raw.replace(WHITESPACE, " ").trim()
+            if (text.isNotEmpty()) blocks += LessonContentBlock(kind, text, isHomework = isHomework)
+        }
+
+        private companion object {
+            val HEADING_TAG = Regex("h[1-6]")
+            val WHITESPACE = Regex("\\s+")
+            val SKIP_TAGS = setOf("script", "style", "textarea", "input", "button", "select", "noscript")
+            val INLINE_TAGS = setOf(
+                "a", "span", "b", "strong", "i", "em", "u", "s", "sub", "sup", "small",
+                "mark", "font", "code", "abbr", "cite", "q", "time", "label", "del", "ins",
+            )
+            const val BLOCKISH = "img, br, hr, p, div, li, ul, ol, table, blockquote, h1, h2, h3, h4, h5, h6"
         }
     }
 

@@ -70,7 +70,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import dk.betterlectio.android.R
 import dk.betterlectio.android.feature.homework.HomeworkDetailLoader
 import dk.betterlectio.android.feature.homework.HomeworkItem
-import dk.betterlectio.android.feature.schedule.LessonDetailParser
+import dk.betterlectio.android.feature.homework.HomeworkDetailSections
 import dk.betterlectio.android.ui.components.AttachmentRow
 import dk.betterlectio.android.ui.components.DetailSection
 import dk.betterlectio.android.ui.components.EmptyBox
@@ -452,7 +452,6 @@ private fun HomeworkDetailPane(
 ) {
     val haptics = LocalHapticFeedback.current
     val snackbarHostState = remember { SnackbarHostState() }
-    val textTasks = item.textTasks
     val linkedTasks = item.linkedTasks
     val subjectName = displayTeam(item.team.ifBlank { item.activityTitle })
     Scaffold(
@@ -552,16 +551,20 @@ private fun HomeworkDetailPane(
                 }
             }
             Spacer(Modifier.height(16.dp))
-            if (item.note.isNotBlank() || textTasks.isNotEmpty()) {
+            val sections = remember(item) { HomeworkDetailSections.build(item) }
+            sections.note?.let { note ->
+                DetailSection(stringResource(R.string.label_notes)) {
+                    Text(note, style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+            if (sections.homeworkBlocks.isNotEmpty()) {
+                DetailSection(stringResource(R.string.label_homework)) {
+                    LessonContentBlocks(sections.homeworkBlocks)
+                }
+            } else if (sections.homeworkTasks.isNotEmpty()) {
                 DetailSection(stringResource(R.string.label_homework)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (item.note.isNotBlank()) {
-                            Text(
-                                item.note,
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                        }
-                        textTasks.forEach { task ->
+                        sections.homeworkTasks.forEach { task ->
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.Top,
@@ -581,23 +584,31 @@ private fun HomeworkDetailPane(
                     }
                 }
             }
-            item.detailHtml?.let { html ->
-                DetailSection(stringResource(R.string.homework_lesson_content)) {
-                    HomeworkDetailContent(
-                        html = html,
-                        itemId = item.id,
-                        title = item.activityTitle,
-                        snackbarHostState = snackbarHostState,
-                    )
+            if (sections.otherBlocks.isNotEmpty()) {
+                DetailSection(stringResource(R.string.lesson_other_content)) {
+                    LessonContentBlocks(sections.otherBlocks)
                 }
             }
-            if (linkedTasks.isNotEmpty()) {
+            sections.rawHtml?.let { html ->
+                DetailSection(stringResource(R.string.homework_lesson_content)) {
+                    HomeworkDetailContent(html = html)
+                }
+            }
+            if (linkedTasks.isNotEmpty() || sections.resources.isNotEmpty()) {
                 DetailSection(stringResource(R.string.homework_links)) {
                     linkedTasks.forEach { task ->
                         AttachmentRow(
                             name = task.text.ifBlank { task.url.orEmpty() },
                             url = task.url.orEmpty(),
                             isFileHint = false,
+                            snackbarHostState = snackbarHostState,
+                        )
+                    }
+                    sections.resources.forEach { r ->
+                        AttachmentRow(
+                            name = r.title,
+                            url = r.url,
+                            isFileHint = r.isFile,
                             snackbarHostState = snackbarHostState,
                         )
                     }
@@ -617,57 +628,20 @@ private fun ColumnScroll(modifier: Modifier = Modifier, content: @Composable () 
 }
 
 /**
- * Prefer structured lesson parsing (activity pages with images/blocks); fall back to
- * fragment HTML rendering so inline images still load with the Lectio session.
+ * Non-activity detail HTML (fragments): render with session-aware images, else plain text.
+ * Activity pages are split into sections by [HomeworkDetailSections].
  */
 @Composable
-private fun HomeworkDetailContent(
-    html: String,
-    itemId: String,
-    title: String,
-    snackbarHostState: SnackbarHostState,
-) {
-    val looksLikeActivityPage = remember(html) {
-        html.contains("inlineHomework", ignoreCase = true) ||
-            html.contains("homeworkContentContainer", ignoreCase = true) ||
-            html.contains("ls-paper", ignoreCase = true) ||
-            html.contains("tocAndToolbar", ignoreCase = true)
+private fun HomeworkDetailContent(html: String) {
+    val segmentsEmpty = remember(html) {
+        dk.betterlectio.android.feature.content.LectioHtmlSegments.parse(html).isEmpty()
     }
-    val lessonDetail = remember(html, itemId, title, looksLikeActivityPage) {
-        if (!looksLikeActivityPage) null
-        else LessonDetailParser.parse(html, itemId, title).takeIf { it.contentBlocks.isNotEmpty() }
-    }
-    when {
-        lessonDetail != null -> {
-            lessonDetail.note?.takeIf { it.isNotBlank() }?.let { note ->
-                Text(note, style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(8.dp))
-            }
-            LessonContentBlocks(lessonDetail.contentBlocks)
-            if (lessonDetail.resources.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                lessonDetail.resources.forEach { r ->
-                    AttachmentRow(
-                        name = r.title,
-                        url = r.url,
-                        isFileHint = r.isFile,
-                        snackbarHostState = snackbarHostState,
-                    )
-                }
-            }
+    if (segmentsEmpty) {
+        val plain = remember(html) { HomeworkDetailLoader.plainTextFromHtml(html) }
+        if (plain.isNotBlank()) {
+            Text(plain, style = MaterialTheme.typography.bodyMedium)
         }
-        else -> {
-            val segmentsEmpty = remember(html) {
-                dk.betterlectio.android.feature.content.LectioHtmlSegments.parse(html).isEmpty()
-            }
-            if (segmentsEmpty) {
-                val plain = remember(html) { HomeworkDetailLoader.plainTextFromHtml(html) }
-                if (plain.isNotBlank()) {
-                    Text(plain, style = MaterialTheme.typography.bodyMedium)
-                }
-            } else {
-                LectioHtmlBody(html = html)
-            }
-        }
+    } else {
+        LectioHtmlBody(html = html)
     }
 }
