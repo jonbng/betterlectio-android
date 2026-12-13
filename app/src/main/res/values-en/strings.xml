@@ -672,4 +672,20 @@
     <string name="notif_history_homework">Homework for tomorrow: %1$d</string>
     <string name="assignment_deadline_exact">Due: %1$s</string>
     <string name="assignment_entry_teacher">Teacher</string>
+    <!-- Spørgeskemaer -->
+    <string name="more_questionnaires">Questionnaires</string>
+    <string name="questionnaires_hint">You answer in Lectio\'s own form. Lectio sends your answer.</string>
+    <string name="questionnaires_section_open">Open for answers</string>
+    <string name="questionnaires_section_results">Results</string>
+    <string name="questionnaires_none_open">No questionnaires are waiting for your answer.</string>
+    <string name="questionnaires_empty">No questionnaires</string>
+    <string name="questionnaires_empty_hint">When a teacher sends you a questionnaire, it shows up here.</string>
+    <string name="questionnaires_open_lectio_page">Open Lectio\'s questionnaire page</string>
+    <string name="questionnaires_deadline">Due %1$s</string>
+    <string name="questionnaires_results_until">Available until %1$s</string>
+    <string name="questionnaires_answered">Answered</string>
+    <string name="questionnaires_anonymous">Anonymous</string>
+    <string name="questionnaires_webview_subtitle">Lectio · Lectio sends your answer</string>
+    <string name="questionnaires_logout_blocked">Log out doesn\'t work here. Use Log out under More.</string>
+    <string name="questionnaires_session_retry">Lectio asked you to log in. Try opening the questionnaire again.</string>
 </resources>
