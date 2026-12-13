@@ -24,6 +24,11 @@ interface CredentialStore {
     fun loadStudent(): Student?
     fun deleteStudent()
 
+    /** Small app secrets (e.g. the calendar feed token). Removed by [clearAll] on logout. */
+    fun saveSecret(key: String, value: String)
+    fun loadSecret(key: String): String?
+    fun deleteSecret(key: String)
+
     fun clearAll()
 }
 
@@ -84,6 +89,17 @@ class EncryptedCredentialStore(
         }
     }
 
+    override fun saveSecret(key: String, value: String) {
+        write({ memoryFallback.saveSecret(key, value) }) { putString(secretKey(key), value) }
+    }
+
+    override fun loadSecret(key: String): String? =
+        read({ memoryFallback.loadSecret(key) }) { p -> p.getString(secretKey(key), null) }
+
+    override fun deleteSecret(key: String) {
+        write({ memoryFallback.deleteSecret(key) }) { remove(secretKey(key)) }
+    }
+
     override fun clearAll() {
         memoryFallback.clearAll()
         write({}) { clear() }
@@ -123,6 +139,8 @@ class EncryptedCredentialStore(
     }
 
     private fun credentialsKey(studentId: String) = "creds_$studentId"
+
+    private fun secretKey(key: String) = "secret_$key"
 
     private fun studentToJson(student: Student): String {
         val o = JSONObject()
@@ -206,6 +224,7 @@ class EncryptedCredentialStore(
 class InMemoryCredentialStore : CredentialStore {
     private val creds = mutableMapOf<String, LectioCredentials>()
     private var student: Student? = null
+    private val secrets = mutableMapOf<String, String>()
 
     override fun saveCredentials(credentials: LectioCredentials, studentId: String) {
         creds[studentId] = credentials.seededIsLoggedIn()
@@ -231,8 +250,19 @@ class InMemoryCredentialStore : CredentialStore {
         student = null
     }
 
+    override fun saveSecret(key: String, value: String) {
+        secrets[key] = value
+    }
+
+    override fun loadSecret(key: String): String? = secrets[key]
+
+    override fun deleteSecret(key: String) {
+        secrets.remove(key)
+    }
+
     override fun clearAll() {
         creds.clear()
         student = null
+        secrets.clear()
     }
 }
