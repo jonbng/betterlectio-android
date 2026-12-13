@@ -20,7 +20,8 @@ class DemoMessageState(
         threads.filter {
             folder.id == MessageFolder.NEWEST.id ||
                 it.folderId == folder.id ||
-                (folder.id == MessageFolder.UNREAD.id && it.unread)
+                (folder.id == MessageFolder.UNREAD.id && it.unread) ||
+                (folder.id == MessageFolder.FLAGGED.id && it.flagged)
         }
 
     fun markRead(id: String): Boolean {

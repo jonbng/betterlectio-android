@@ -47,6 +47,8 @@
     <string name="empty_messages">No messages</string>
     <string name="empty_messages_hint">When teachers or classmates write, it shows up here.</string>
     <string name="empty_messages_folder_hint">No threads in this folder right now.</string>
+    <string name="messages_newest_window_hint">Newest only shows messages from the last 14 days. Older messages are under Own messages, Flagged and Sent messages.</string>
+    <string name="messages_show_own_folder">Show own messages</string>
     <string name="empty_homework">No homework</string>
     <string name="empty_homework_hint">When Lectio has homework, it appears here. Pull down to refresh.</string>
     <string name="empty_homework_all_clear">All clear!</string>

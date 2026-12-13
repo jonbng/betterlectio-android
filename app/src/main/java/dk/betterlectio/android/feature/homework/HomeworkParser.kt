@@ -93,92 +93,129 @@ object HomeworkParser {
     /**
      * iOS parseHomeworkContentCell — note text + doc-homework items.
      * Falls back to plain cell text for simple fixtures.
+     *
+     * Lectio's "Note & Lektier" cell is the activity note followed by homework
+     * items, each starting at a `doc-homework` icon (often wrapped in a link).
+     * Everything from one icon up to the next belongs to that item, so formatted
+     * runs (`<b>`, `<span>`) and text after a `<br>` are kept (b853249d: part of
+     * the book-icon homework went missing).
      */
     internal fun parseContentCell(cell: Element, absId: String): Pair<String, List<HomeworkTask>> {
-        val hasHomeworkIcon = cell.select("img[src*=doc-homework]").isNotEmpty()
+        val hasHomeworkIcon = cell.select(HOMEWORK_ICON).isNotEmpty()
         if (!hasHomeworkIcon && cell.select("a").isEmpty() && cell.select("div.ls-homework-note").isEmpty()) {
             return cell.text().trim() to emptyList()
         }
 
         val items = mutableListOf<HomeworkTask>()
         val noteParts = mutableListOf<String>()
-        var currentText = StringBuilder()
-        var itemIndex = 0
+        val noteLine = StringBuilder()
+        var task: TaskBuilder? = null
 
-        fun flushNote() {
-            val t = currentText.toString().trim()
-            if (t.isNotEmpty() && items.isEmpty()) noteParts += t
-            currentText = StringBuilder()
+        fun flushNoteLine() {
+            val t = noteLine.toString().replace(WHITESPACE, " ").trim()
+            if (t.isNotEmpty()) noteParts += t
+            noteLine.setLength(0)
+        }
+
+        fun finishTask() {
+            task?.build("${absId}_${items.size}")?.let { items += it }
+            task = null
+        }
+
+        fun appendText(text: String) {
+            if (text.isBlank()) {
+                (task?.text ?: noteLine).let { if (it.isNotEmpty()) it.append(' ') }
+                return
+            }
+            (task?.text ?: noteLine).append(text)
         }
 
         for (child in cell.childNodes()) {
             when (child) {
-                is Element -> when (child.tagName().lowercase()) {
-                    "br" -> flushNote()
-                    "img" -> {
-                        // Marker for following homework text/link
-                    }
-                    "a" -> {
-                        val text = child.text().trim()
-                        if (text.isEmpty()) continue
-                        val href = child.attr("href")
-                        val prev = child.previousSibling()
-                        val prevIsHw = prev is Element &&
-                            prev.tagName().equals("img", true) &&
-                            prev.attr("src").contains("doc-homework")
-                        val isHw = prevIsHw || hasHomeworkIcon
-                        if (isHw) {
-                            flushNote()
-                            val url = when {
-                                href.isBlank() -> null
-                                href.startsWith("http") -> href
-                                else -> href
+                is TextNode -> appendText(child.text())
+                is Element -> {
+                    val tag = child.tagName().lowercase()
+                    val startsItem = child.`is`(HOMEWORK_ICON) || child.selectFirst(HOMEWORK_ICON) != null
+                    when {
+                        startsItem -> {
+                            finishTask()
+                            flushNoteLine()
+                            task = TaskBuilder().also { b ->
+                                b.text.append(child.text())
+                                b.url = linkHref(child)
                             }
-                            items += HomeworkTask(id = "${absId}_$itemIndex", text = text, url = url)
-                            itemIndex++
-                        } else {
-                            noteParts += text
                         }
-                    }
-                    "div" -> {
-                        if (child.hasClass("ls-homework-note")) {
-                            val noteText = child.text().trim()
-                            if (noteText.isNotEmpty() && items.isNotEmpty()) {
-                                val last = items.last()
-                                items[items.lastIndex] = last.copy(text = "${last.text} ($noteText)")
+                        child.hasClass("ls-homework-note") -> {
+                            val noteText = child.text().replace(WHITESPACE, " ").trim()
+                            if (noteText.isEmpty()) continue
+                            val current = task
+                            when {
+                                current != null -> current.notes += noteText
+                                items.isNotEmpty() -> {
+                                    val last = items.last()
+                                    items[items.lastIndex] = last.copy(text = "${last.text} ($noteText)")
+                                }
+                                else -> { flushNoteLine(); noteParts += noteText }
                             }
-                        } else {
+                        }
+                        tag == "br" -> {
+                            if (task == null) flushNoteLine() else appendText(" ")
+                        }
+                        tag == "img" -> Unit
+                        tag == "a" && task == null && hasHomeworkIcon && child.attr("href").isNotBlank() -> {
+                            // Link before any icon in a homework cell: keep it as its own item.
+                            flushNoteLine()
                             val text = child.text().trim()
-                            if (text.isNotEmpty()) currentText.append(text)
+                            if (text.isNotEmpty()) {
+                                items += HomeworkTask(
+                                    id = "${absId}_${items.size}",
+                                    text = text,
+                                    url = child.attr("href"),
+                                )
+                            }
                         }
-                    }
-                    else -> {
-                        val text = child.text().trim()
-                        if (text.isNotEmpty()) currentText.append(text)
-                    }
-                }
-                is TextNode -> {
-                    val text = child.wholeText.trim()
-                    if (text.isEmpty()) continue
-                    val prev = child.previousSibling()
-                    val prevIsHw = prev is Element &&
-                        prev.tagName().equals("img", true) &&
-                        prev.attr("src").contains("doc-homework")
-                    if (prevIsHw) {
-                        flushNote()
-                        items += HomeworkTask(id = "${absId}_$itemIndex", text = text, url = null)
-                        itemIndex++
-                    } else if (items.isEmpty()) {
-                        currentText.append(text)
+                        else -> {
+                            val current = task
+                            if (tag == "a" && current != null && current.url == null) {
+                                current.url = child.attr("href").ifBlank { null }
+                            }
+                            appendText(child.text())
+                        }
                     }
                 }
             }
         }
-        flushNote()
+        finishTask()
+        flushNoteLine()
 
         val note = noteParts.joinToString("\n").ifBlank {
             if (items.isEmpty()) cell.text().trim() else ""
         }
         return note to items
+    }
+
+    private const val HOMEWORK_ICON = "img[src*=doc-homework]"
+    private val WHITESPACE = Regex("\\s+")
+
+    private fun linkHref(el: Element): String? {
+        val a = if (el.tagName().equals("a", ignoreCase = true)) el else el.selectFirst("a[href]")
+        return a?.attr("href")?.trim()?.ifBlank { null }
+    }
+
+    private class TaskBuilder {
+        val text = StringBuilder()
+        val notes = mutableListOf<String>()
+        var url: String? = null
+
+        fun build(id: String): HomeworkTask? {
+            val main = text.toString().replace(WHITESPACE, " ").trim()
+            if (main.isEmpty() && notes.isEmpty()) return null
+            val full = when {
+                notes.isEmpty() -> main
+                main.isEmpty() -> notes.joinToString(" ")
+                else -> "$main (${notes.joinToString("; ")})"
+            }
+            return HomeworkTask(id = id, text = full, url = url)
+        }
     }
 }

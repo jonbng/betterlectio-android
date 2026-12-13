@@ -20,7 +20,7 @@ class OfflineMessageStore @Inject constructor(
         dao.clearFolder(studentId, folderId)
         val now = System.currentTimeMillis()
         dao.upsertAll(
-            threads.map { t ->
+            threads.mapIndexed { index, t ->
                 MessageThreadRow(
                     compositeKey = "$studentId|$folderId|${t.id}",
                     studentId = studentId,
@@ -35,6 +35,7 @@ class OfflineMessageStore @Inject constructor(
                     unread = t.unread,
                     flagged = t.flagged,
                     updatedAt = now,
+                    position = index,
                 )
             },
         )

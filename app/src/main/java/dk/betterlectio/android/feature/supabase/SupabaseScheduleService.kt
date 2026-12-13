@@ -124,8 +124,11 @@ class SupabaseScheduleService @Inject constructor(
             fun fromDetail(detail: LessonDetail): LessonContentPayload {
                 val note = detail.note?.takeIf { it.isNotBlank() }
                 val homeworkText = detail.homework?.takeIf { it.isNotBlank() }
+                val blocksCarryHomework = detail.contentBlocks.any { it.isHomework && it.text.isNotBlank() }
                 val items = buildList {
-                    if (!homeworkText.isNullOrBlank()) {
+                    // Synthetic homework item only when the parsed blocks carry none
+                    // (e.g. tooltip fallback); otherwise it would duplicate them.
+                    if (!homeworkText.isNullOrBlank() && !blocksCarryHomework) {
                         add(
                             LessonContentItemPayload(
                                 id = "${detail.eventId}-hw",
@@ -162,7 +165,7 @@ class SupabaseScheduleService @Inject constructor(
                                     ),
                                 ),
                                 links = emptyList(),
-                                isHomework = false,
+                                isHomework = block.isHomework,
                             ),
                         )
                     }

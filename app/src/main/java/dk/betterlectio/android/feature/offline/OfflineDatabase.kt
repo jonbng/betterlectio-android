@@ -34,6 +34,8 @@ data class MessageThreadRow(
     val unread: Boolean,
     val flagged: Boolean,
     val updatedAt: Long,
+    /** Row index in Lectio's list; Lectio's order is the truth (8eaa470a). */
+    val position: Int = 0,
 )
 
 @Dao
@@ -54,7 +56,7 @@ interface DirectoryOfflineDao {
 @Dao
 interface MessageOfflineDao {
     @Query(
-        "SELECT * FROM message_threads WHERE studentId = :studentId AND folderId = :folderId ORDER BY dateChangedEpoch DESC",
+        "SELECT * FROM message_threads WHERE studentId = :studentId AND folderId = :folderId ORDER BY position ASC",
     )
     suspend fun loadFolder(studentId: String, folderId: String): List<MessageThreadRow>
 
@@ -70,7 +72,7 @@ interface MessageOfflineDao {
 
 @Database(
     entities = [DirectoryEntityRow::class, MessageThreadRow::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class OfflineDatabase : RoomDatabase() {
