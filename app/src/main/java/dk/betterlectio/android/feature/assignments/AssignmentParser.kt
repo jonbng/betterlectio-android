@@ -79,12 +79,19 @@ object AssignmentParser {
         )
     }
 
+    /**
+     * @param pageUrl the absolute ElevAflevering URL the HTML came from. File links are
+     * resolved against it exactly like a browser would: Lectio mixes `/lectio/<id>/…` and
+     * page-relative `ExerciseFileGet.aspx?…` hrefs (extension `resolveLectioFileHref`).
+     */
     fun parseDetail(
         html: String,
         item: AssignmentItem,
         requestedStudentId: String? = null,
+        pageUrl: String? = null,
     ): AssignmentDetail {
         val doc = Jsoup.parse(html)
+        val baseUrl = pageUrl ?: item.detailUrl?.let { resolveFileHref(it, DEFAULT_BASE) } ?: DEFAULT_BASE
         val title = doc.getElementById("m_Content_NameLbl")?.text()?.trim().orEmpty().ifBlank { item.title }
 
         val infoSection = doc.selectFirst("#m_Content_registerAfl_pa")
@@ -95,15 +102,19 @@ object AssignmentParser {
         var description = item.note
         val files = mutableListOf<Pair<String, String>>()
 
+        // Teacher files: every real link in the "Opgavebeskrivelse" row (ExerciseFileGet
+        // and Lectio documents via showdocumentHyperlnk → GetFile/dokumenthent), found by
+        // label anywhere in the page (feedback 73739cef). #m_Content_ExerciseFilePnl is a
+        // <div> placed between <tr>s, so HTML parsers foster-parent it out of the table.
+        val descriptionLinks = labeledValueCell(doc, "Opgavebeskrivelse")?.select("a[href]").orEmpty() +
+            doc.select("a[id*=showdocumentHyperlnk], #m_Content_ExerciseFilePnl a[href]")
+        descriptionLinks.forEach { a ->
+            val url = resolveFileHref(a.attr("href"), baseUrl) ?: return@forEach
+            val name = repairLectioFilename(a.text().trim()).ifBlank { a.attr("title").trim() }.ifBlank { "Fil" }
+            files += name to url
+        }
+
         if (infoSection != null) {
-            // Description files — iOS: a[id*=showdocumentHyperlnk]
-            infoSection.select("a[id*=showdocumentHyperlnk], #m_Content_ExerciseFilePnl a").forEach { a ->
-                val href = a.attr("href").trim()
-                if (href.isEmpty()) return@forEach
-                val name = a.text().trim().ifBlank { "Fil" }
-                val url = absolutize(href)
-                files += name to url
-            }
 
             for (row in infoSection.select("table.ls-std-table-inputlist tr, table tr")) {
                 val th = row.selectFirst("th")?.text()?.trim().orEmpty()
@@ -137,12 +148,14 @@ object AssignmentParser {
             // Legacy fallbacks (old Android paths)
             description = doc.selectFirst("#m_Content_DescriptionPnl, .exercise-description")
                 ?.text()?.trim().orEmpty().ifBlank { item.note }
-            doc.select("#m_Content_ExerciseFilePnl a").forEach { a ->
-                val href = a.attr("href")
-                if (href.isNotBlank()) files += a.text().trim().ifBlank { "Fil" } to absolutize(href)
-            }
             responsible = doc.selectFirst("[data-lectiocontextcard^=T]")?.text()?.trim().orEmpty()
         }
+
+        // The detail page carries the authoritative deadline (it may have moved since
+        // the list was cached); keep the list value when the row is missing/unparsable.
+        val detailDeadline = labeledValueCell(doc, "Afleveringsfrist")
+            ?.let { cell -> cell.clone().also { it.select(".OnlyMobile").remove() }.text().trim() }
+            ?.let { LectioDateUtils.parseLectioDate(it) }
 
         // Student status row
         var awaits = item.awaits
@@ -181,7 +194,7 @@ object AssignmentParser {
         // Submissions
         val submissions = mutableListOf<AssignmentSubmission>()
         val recipient = doc.selectFirst("#m_Content_RecipientGV")
-        if (recipient != null && recipient.select("span.norecord").isEmpty()) {
+        if (recipient != null && recipient.select(".norecord, .noRecord").isEmpty()) {
             val headerIndexes = recipient.selectFirst("tr")?.select("th")
                 ?.mapIndexed { index, header -> normalizeLabel(header.text()) to index }
                 ?.toMap()
@@ -213,14 +226,26 @@ object AssignmentParser {
                 }
                 if (timestamp.isBlank() && user.isBlank()) continue
                 val comment = elementText(entryCell("Indlæg", 2)).ifBlank { null }
-                val docLink = entryCell("Dokument", 3)?.selectFirst("a[href*=ExerciseFileGet], a[href]")
+                val documentCell = entryCell("Dokument", 3)
+                val docLink = firstFileLink(documentCell, baseUrl)
+                // Teacher rows carry a `T…` context card; some schools render plain text,
+                // then the responsible teacher's name identifies them.
+                val contextCard = userElement?.attr("data-lectiocontextcard").orEmpty()
+                val isTeacher = if (contextCard.isNotBlank()) {
+                    contextCard.startsWith("T")
+                } else {
+                    responsible.isNotBlank() && user.isNotBlank() &&
+                        (responsible.contains(user, ignoreCase = true) || user.contains(responsible, ignoreCase = true))
+                }
                 submissions += AssignmentSubmission(
                     id = "$index",
                     timestamp = timestamp,
                     user = user,
                     comment = comment,
-                    documentName = docLink?.text()?.trim()?.ifBlank { null },
-                    documentUrl = docLink?.attr("href")?.takeIf { it.isNotBlank() }?.let { absolutize(it) },
+                    documentName = docLink?.first
+                        ?: repairLectioFilename(elementText(documentCell)).ifBlank { null },
+                    documentUrl = docLink?.second,
+                    isTeacher = isTeacher,
                 )
                 index++
             }
@@ -229,6 +254,7 @@ object AssignmentParser {
         return AssignmentDetail(
             item = item.copy(
                 title = title,
+                deadline = detailDeadline ?: item.deadline,
                 team = hold,
                 status = status,
                 awaits = awaits,
@@ -285,9 +311,48 @@ object AssignmentParser {
         ?.attr("data-lectiocontextcard")
         ?.takeIf { it.isNotBlank() }
 
-    private fun absolutize(href: String): String = when {
-        href.startsWith("http") -> href
-        href.startsWith("/") -> "https://www.lectio.dk$href"
-        else -> "https://www.lectio.dk/$href"
+    private const val DEFAULT_BASE = "https://www.lectio.dk/lectio/"
+
+    /**
+     * Resolve a Lectio file href like the browser does on the page itself. Script/hash
+     * links and non-HTTP(S) schemes are not files and return null.
+     */
+    internal fun resolveFileHref(href: String?, pageUrl: String): String? {
+        val raw = href?.trim().orEmpty()
+        if (raw.isEmpty() || raw.startsWith("#") || raw.startsWith("javascript:", ignoreCase = true)) return null
+        return try {
+            val resolved = java.net.URI(pageUrl).resolve(raw.replace(" ", "%20"))
+            if (resolved.scheme != "https" && resolved.scheme != "http") null else resolved.toString()
+        } catch (_: Exception) {
+            null
+        }
     }
+
+    /** First usable file link (name to url), preferring Lectio's ExerciseFileGet handler. */
+    private fun firstFileLink(root: Element?, pageUrl: String): Pair<String, String>? {
+        val links = root?.select("a[href]").orEmpty()
+        val ordered = links.filter { it.attr("href").contains("ExerciseFileGet.aspx", ignoreCase = true) } +
+            links.filterNot { it.attr("href").contains("ExerciseFileGet.aspx", ignoreCase = true) }
+        for (link in ordered) {
+            val url = resolveFileHref(link.attr("href"), pageUrl) ?: continue
+            val name = repairLectioFilename(elementText(link)).ifBlank { link.attr("title").trim() }
+            return name.ifBlank { "Dokument" } to url
+        }
+        return null
+    }
+
+    /** The `td` next to a `th` whose whole normalized label equals [label]. */
+    private fun labeledValueCell(doc: org.jsoup.nodes.Document, label: String): Element? {
+        val wanted = normalizeLabel(label)
+        return doc.select("th").firstOrNull { normalizeLabel(it.text()) == wanted }?.nextElementSibling()
+    }
+
+    /** Repair the UTF-8-as-Latin-1 sequences Lectio sometimes emits in filenames. */
+    internal fun repairLectioFilename(value: String): String = value
+        .replace("Ã¦", "æ")
+        .replace("Ã¸", "ø")
+        .replace("Ã¥", "å")
+        .replace("Ã†", "Æ")
+        .replace("Ã˜", "Ø")
+        .replace("Ã…", "Å")
 }

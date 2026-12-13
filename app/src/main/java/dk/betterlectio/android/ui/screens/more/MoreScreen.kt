@@ -192,6 +192,9 @@ fun MoreScreen(
     val notifEvents by viewModel.notifEvents.collectAsStateWithLifecycle()
     val notifMessages by viewModel.notifMessages.collectAsStateWithLifecycle()
     val notifAssignments by viewModel.notifAssignments.collectAsStateWithLifecycle()
+    val notifDeadlineReminders by viewModel.notifDeadlineReminders.collectAsStateWithLifecycle()
+    val notifHomeworkReminder by viewModel.notifHomeworkReminder.collectAsStateWithLifecycle()
+    val notifLiveLesson by viewModel.notifLiveLesson.collectAsStateWithLifecycle()
     val disableSignature by viewModel.disableSignature.collectAsStateWithLifecycle()
     val lessonMappings by viewModel.lessonMappings.collectAsStateWithLifecycle()
     val notificationHistory by viewModel.notificationHistory.collectAsStateWithLifecycle()
@@ -1046,6 +1049,39 @@ fun MoreScreen(
                         headlineContent = { Text(stringResource(R.string.settings_notif_assignments)) },
                         trailingContent = {
                             Switch(checked = notifAssignments, onCheckedChange = viewModel::setNotifAssignments)
+                        },
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+                    )
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.settings_notif_deadline_reminders)) },
+                        supportingContent = { Text(stringResource(R.string.settings_notif_deadline_reminders_hint)) },
+                        trailingContent = {
+                            Switch(
+                                checked = notifDeadlineReminders,
+                                onCheckedChange = viewModel::setNotifDeadlineReminders,
+                            )
+                        },
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+                    )
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.settings_notif_homework_reminder)) },
+                        supportingContent = { Text(stringResource(R.string.settings_notif_homework_reminder_hint)) },
+                        trailingContent = {
+                            Switch(
+                                checked = notifHomeworkReminder,
+                                onCheckedChange = viewModel::setNotifHomeworkReminder,
+                            )
+                        },
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+                    )
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.settings_notif_live_lesson)) },
+                        supportingContent = { Text(stringResource(R.string.settings_notif_live_lesson_hint)) },
+                        trailingContent = {
+                            Switch(
+                                checked = notifLiveLesson,
+                                onCheckedChange = viewModel::setNotifLiveLesson,
+                            )
                         },
                         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
                     )

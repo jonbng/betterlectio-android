@@ -34,6 +34,8 @@ import dk.betterlectio.android.feature.grades.GradeRepository
 import dk.betterlectio.android.feature.grades.GradeRow
 import dk.betterlectio.android.feature.grades.GradeSubjectDetail
 import dk.betterlectio.android.feature.grades.GradesReport
+import dk.betterlectio.android.feature.live.LiveLessonNotifier
+import dk.betterlectio.android.feature.live.LiveLessonScheduler
 import dk.betterlectio.android.feature.messages.MessageRecipient
 import dk.betterlectio.android.feature.messages.PendingComposeRecipient
 import dk.betterlectio.android.feature.plans.PlanRepository
@@ -144,6 +146,8 @@ class MoreViewModel @Inject constructor(
     private val referralCoordinator: ReferralCoordinator,
     private val profilePictureService: SupabaseProfilePictureService,
     private val feedbackOpenRequests: FeedbackOpenRequests,
+    private val liveLessonNotifier: LiveLessonNotifier,
+    private val liveLessonScheduler: LiveLessonScheduler,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -181,6 +185,9 @@ class MoreViewModel @Inject constructor(
     val notifEvents = settings.notifEvents
     val notifMessages = settings.notifMessages
     val notifAssignments = settings.notifAssignments
+    val notifDeadlineReminders = settings.notifDeadlineReminders
+    val notifHomeworkReminder = settings.notifHomeworkReminder
+    val notifLiveLesson = settings.notifLiveLesson
     val disableSignature = settings.disableSignature
     val lessonMappings = settings.lessonMappings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), settings.lessonMappings.value)
@@ -846,6 +853,17 @@ class MoreViewModel @Inject constructor(
     fun setNotifEvents(v: Boolean) = settings.setNotifEvents(v)
     fun setNotifMessages(v: Boolean) = settings.setNotifMessages(v)
     fun setNotifAssignments(v: Boolean) = settings.setNotifAssignments(v)
+    fun setNotifDeadlineReminders(v: Boolean) = settings.setNotifDeadlineReminders(v)
+    fun setNotifHomeworkReminder(v: Boolean) = settings.setNotifHomeworkReminder(v)
+
+    /** Off clears the running notification and its boundary alarms; on resumes at the next refresh. */
+    fun setNotifLiveLesson(v: Boolean) {
+        settings.setNotifLiveLesson(v)
+        if (!v) {
+            liveLessonNotifier.clear()
+            liveLessonScheduler.cancel()
+        }
+    }
     fun setDisableSignature(v: Boolean) = settings.setDisableSignature(v)
 
     fun dismissExtensionInvite() = settings.dismissExtensionInvite()

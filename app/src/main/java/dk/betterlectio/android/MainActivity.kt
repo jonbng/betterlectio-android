@@ -29,7 +29,9 @@ import dk.betterlectio.android.core.lectio.session.AuthState
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.feature.live.LiveLessonNotifier
 import dk.betterlectio.android.feature.live.LiveLessonScheduler
+import dk.betterlectio.android.feature.notifications.NotificationDeepLink
 import dk.betterlectio.android.feature.notifications.NotificationDiffWorker
+import dk.betterlectio.android.feature.schedule.PendingScheduleDate
 import dk.betterlectio.android.feature.settings.AppearanceMode
 import dk.betterlectio.android.feature.settings.SettingsStore
 import dk.betterlectio.android.ui.feedback.FeedbackHost
@@ -66,6 +68,9 @@ class MainActivity : AppCompatActivity() {
     @Inject
     lateinit var liveLessonScheduler: LiveLessonScheduler
 
+    @Inject
+    lateinit var pendingScheduleDate: PendingScheduleDate
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Must run before super.onCreate — keeps system splash until first Compose frame.
         val splashScreen = installSplashScreen()
@@ -74,6 +79,8 @@ class MainActivity : AppCompatActivity() {
 
         super.onCreate(savedInstanceState)
         notificationDestination.value = intent.notificationDestination()
+        // A recreated activity keeps its launch intent; only a fresh launch is a tap.
+        if (savedInstanceState == null) offerScheduleDate(intent)
         settingsStore.applyStoredLanguage()
         sessionController.restore()
         when (val state = sessionController.authState.value) {
@@ -169,6 +176,12 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         notificationDestination.value = intent.notificationDestination()
+        offerScheduleDate(intent)
+    }
+
+    private fun offerScheduleDate(intent: Intent) {
+        NotificationDeepLink.decodeDate(intent.getStringExtra(NotificationDeepLink.EXTRA_SCHEDULE_DATE))
+            ?.let(pendingScheduleDate::offer)
     }
 
     private fun Intent.notificationDestination(): String? =

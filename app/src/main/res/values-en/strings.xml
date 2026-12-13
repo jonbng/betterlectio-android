@@ -505,7 +505,7 @@
     <string name="notif_channel_name">BetterLectio</string>
     <string name="notif_module_status">Module %1$s</string>
     <string name="notif_module_changed_fallback">changed</string>
-    <string name="notif_event_line">%1$s · %2$s</string>
+    <string name="notif_event_line">%1$s · %2$s · %3$s</string>
     <string name="notif_new_messages_title">New messages</string>
     <string name="notif_new_messages_body">You have %1$d new unread message(s)</string>
     <string name="notif_history_new_messages">New messages: %1$d</string>
@@ -654,4 +654,22 @@
     <string name="calendar_feed_unavailable">Calendar subscription is not available yet.</string>
     <string name="calendar_feed_no_connection">Can\'t reach BetterLectio right now. Try again later.</string>
     <string name="calendar_feed_retry">Try again</string>
+    <string name="settings_notif_deadline_reminders">Deadline reminders</string>
+    <string name="settings_notif_deadline_reminders_hint">24 and 2 hours before the deadline of work you haven\'t handed in</string>
+    <string name="settings_notif_homework_reminder">Homework reminder</string>
+    <string name="settings_notif_homework_reminder_hint">In the evening: tomorrow\'s homework you haven\'t ticked off</string>
+    <string name="settings_notif_live_lesson">Ongoing lesson</string>
+    <string name="settings_notif_live_lesson_hint">Shows the current lesson with a countdown</string>
+    <string name="notif_day_today">today</string>
+    <string name="notif_day_tomorrow">tomorrow</string>
+    <string name="reminder_channel_name">Reminders</string>
+    <string name="notif_deadline_due_in_hours">Due in %1$d hours</string>
+    <string name="notif_deadline_due_within_hour">Due in less than an hour</string>
+    <string name="notif_deadline_body">%1$s · due %2$s</string>
+    <string name="notif_deadline_summary_title">%1$d deadlines within a day</string>
+    <string name="notif_history_deadline">Reminder: %1$s</string>
+    <string name="notif_homework_title">Homework for tomorrow (%1$d)</string>
+    <string name="notif_history_homework">Homework for tomorrow: %1$d</string>
+    <string name="assignment_deadline_exact">Due: %1$s</string>
+    <string name="assignment_entry_teacher">Teacher</string>
 </resources>

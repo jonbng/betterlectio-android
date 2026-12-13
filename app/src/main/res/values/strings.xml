@@ -503,7 +503,7 @@
     <string name="notif_channel_name">BetterLectio</string>
     <string name="notif_module_status">Modul %1$s</string>
     <string name="notif_module_changed_fallback">ændret</string>
-    <string name="notif_event_line">%1$s · %2$s</string>
+    <string name="notif_event_line">%1$s · %2$s · %3$s</string>
     <string name="notif_new_messages_title">Nye beskeder</string>
     <string name="notif_new_messages_body">Du har %1$d ny(e) ulæst(e) besked(er)</string>
     <string name="notif_history_new_messages">Nye beskeder: %1$d</string>
@@ -652,4 +652,22 @@
     <string name="calendar_feed_unavailable">Kalender-abonnement er ikke tilgængeligt endnu.</string>
     <string name="calendar_feed_no_connection">Kan ikke forbinde til BetterLectio lige nu. Prøv igen senere.</string>
     <string name="calendar_feed_retry">Prøv igen</string>
+    <string name="settings_notif_deadline_reminders">Påmindelser om afleveringer</string>
+    <string name="settings_notif_deadline_reminders_hint">24 og 2 timer før fristen for opgaver, du ikke har afleveret</string>
+    <string name="settings_notif_homework_reminder">Påmindelse om lektier</string>
+    <string name="settings_notif_homework_reminder_hint">Om aftenen: lektier til i morgen, som du ikke har krydset af</string>
+    <string name="settings_notif_live_lesson">Igangværende lektion</string>
+    <string name="settings_notif_live_lesson_hint">Viser modulet, der er i gang, med nedtælling</string>
+    <string name="notif_day_today">i dag</string>
+    <string name="notif_day_tomorrow">i morgen</string>
+    <string name="reminder_channel_name">Påmindelser</string>
+    <string name="notif_deadline_due_in_hours">Frist om %1$d timer</string>
+    <string name="notif_deadline_due_within_hour">Frist om under en time</string>
+    <string name="notif_deadline_body">%1$s · frist %2$s</string>
+    <string name="notif_deadline_summary_title">%1$d frister inden for et døgn</string>
+    <string name="notif_history_deadline">Påmindelse: %1$s</string>
+    <string name="notif_homework_title">Lektier til i morgen (%1$d)</string>
+    <string name="notif_history_homework">Lektier til i morgen: %1$d</string>
+    <string name="assignment_deadline_exact">Frist: %1$s</string>
+    <string name="assignment_entry_teacher">Lærer</string>
 </resources>

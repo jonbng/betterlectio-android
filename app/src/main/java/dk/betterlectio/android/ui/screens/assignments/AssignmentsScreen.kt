@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,6 +58,7 @@ import dk.betterlectio.android.R
 import dk.betterlectio.android.feature.assignments.AssignmentDetail
 import dk.betterlectio.android.feature.assignments.AssignmentFilter
 import dk.betterlectio.android.feature.assignments.AssignmentItem
+import dk.betterlectio.android.feature.assignments.DeadlineLabels
 import dk.betterlectio.android.feature.assignments.matches
 import dk.betterlectio.android.ui.components.AttachmentRow
 import dk.betterlectio.android.ui.components.DetailMetaLine
@@ -69,6 +71,7 @@ import dk.betterlectio.android.ui.components.isDueUrgent
 import dk.betterlectio.android.ui.components.relativeDueLabel
 import java.time.LocalDate
 import java.time.temporal.WeekFields
+import java.time.LocalDateTime
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -296,7 +299,7 @@ private fun AssignmentCard(item: AssignmentItem, onClick: () -> Unit) {
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    relativeDueLabel(item.deadline)
+                    dueLabelWithTime(item.deadline)
                         ?: stringResource(R.string.assignment_no_deadline),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -337,7 +340,8 @@ private fun AssignmentDetailPane(
             MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val dueLabel = relativeDueLabel(detail.item.deadline)
+    val dueLabel = dueLabelWithTime(detail.item.deadline)
+    val locale = LocalConfiguration.current.locales[0]
     val urgent = isDueUrgent(detail.item.deadline) &&
         !detail.item.status.contains("aflever", ignoreCase = true)
     Scaffold(
@@ -418,6 +422,23 @@ private fun AssignmentDetailPane(
                                 MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
                             },
                             modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    detail.item.deadline?.let { deadline ->
+                        // Exact hand-in time (feedback f12323bb), not just "i morgen".
+                        Text(
+                            stringResource(
+                                R.string.assignment_deadline_exact,
+                                DeadlineLabels.exact(deadline, locale),
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = if (urgent) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            },
+                            modifier = Modifier.padding(top = 6.dp),
                         )
                     }
                 }
@@ -503,11 +524,23 @@ private fun AssignmentDetailPane(
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                             ) {
                                 Column(Modifier.padding(12.dp)) {
-                                    Text(
-                                        submission.user.ifBlank { submission.timestamp },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            submission.user.ifBlank { submission.timestamp },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        if (submission.isTeacher) {
+                                            StatusChip(
+                                                text = stringResource(R.string.assignment_entry_teacher),
+                                                color = MaterialTheme.colorScheme.tertiary,
+                                            )
+                                        }
+                                    }
                                     if (submission.timestamp.isNotBlank() && submission.user.isNotBlank()) {
                                         Text(
                                             submission.timestamp,
@@ -523,7 +556,18 @@ private fun AssignmentDetailPane(
                                         )
                                     }
                                     val documentUrl = submission.documentUrl
-                                    if (!documentUrl.isNullOrBlank()) {
+                                    if (documentUrl.isNullOrBlank()) {
+                                        // A named document Lectio serves only via script: show the
+                                        // name so the student at least sees it was handed in.
+                                        submission.documentName?.takeIf { it.isNotBlank() }?.let {
+                                            Text(
+                                                it,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(top = 6.dp),
+                                            )
+                                        }
+                                    } else {
                                         AttachmentRow(
                                             name = submission.documentName.orEmpty()
                                                 .ifBlank { stringResource(R.string.assignment_files) },
@@ -569,4 +613,11 @@ private fun AssignmentMetric(
             )
         }
     }
+}
+
+/** Relative due day plus the exact clock time ("I morgen · 23:59"). */
+@Composable
+private fun dueLabelWithTime(deadline: LocalDateTime?): String? {
+    deadline ?: return null
+    return relativeDueLabel(deadline)?.let { DeadlineLabels.withTime(it, deadline) }
 }

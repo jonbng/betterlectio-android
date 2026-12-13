@@ -72,6 +72,18 @@ class SettingsStore @Inject constructor(
     private val _notifAssignments = MutableStateFlow(prefs.getBoolean("notif_assignments", true))
     val notifAssignments: StateFlow<Boolean> = _notifAssignments.asStateFlow()
 
+    /** 24 h / 2 h reminders before the deadline of work not handed in (default on). */
+    private val _notifDeadlineReminders = MutableStateFlow(prefs.getBoolean("notif_deadline_reminders", true))
+    val notifDeadlineReminders: StateFlow<Boolean> = _notifDeadlineReminders.asStateFlow()
+
+    /** Evening digest of tomorrow's open homework (opt-in: one notification per day). */
+    private val _notifHomeworkReminder = MutableStateFlow(prefs.getBoolean("notif_homework_reminder", false))
+    val notifHomeworkReminder: StateFlow<Boolean> = _notifHomeworkReminder.asStateFlow()
+
+    /** Ongoing-lesson Live Update notification (feedback 3e805cb0; default on). */
+    private val _notifLiveLesson = MutableStateFlow(prefs.getBoolean("notif_live_lesson", true))
+    val notifLiveLesson: StateFlow<Boolean> = _notifLiveLesson.asStateFlow()
+
     /** When true, never append the BetterLectio signature on send/reply. */
     private val _disableSignature = MutableStateFlow(prefs.getBoolean("disable_signature", false))
     val disableSignature: StateFlow<Boolean> = _disableSignature.asStateFlow()
@@ -160,6 +172,21 @@ class SettingsStore @Inject constructor(
     fun setNotifAssignments(v: Boolean) {
         prefs.edit { putBoolean("notif_assignments", v) }
         _notifAssignments.value = v
+    }
+
+    fun setNotifDeadlineReminders(v: Boolean) {
+        prefs.edit { putBoolean("notif_deadline_reminders", v) }
+        _notifDeadlineReminders.value = v
+    }
+
+    fun setNotifHomeworkReminder(v: Boolean) {
+        prefs.edit { putBoolean("notif_homework_reminder", v) }
+        _notifHomeworkReminder.value = v
+    }
+
+    fun setNotifLiveLesson(v: Boolean) {
+        prefs.edit { putBoolean("notif_live_lesson", v) }
+        _notifLiveLesson.value = v
     }
 
     fun setDisableSignature(v: Boolean) {

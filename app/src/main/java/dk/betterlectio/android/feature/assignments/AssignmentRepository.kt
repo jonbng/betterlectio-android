@@ -5,6 +5,7 @@ import dk.betterlectio.android.core.cache.CacheFreshness
 import dk.betterlectio.android.core.cache.CachePolicy
 import dk.betterlectio.android.core.cache.freshness
 import dk.betterlectio.android.core.lectio.LectioClient
+import dk.betterlectio.android.core.lectio.scrape.LectioUrls
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
@@ -63,18 +64,19 @@ class AssignmentRepository @Inject constructor(
         }
         val path = "ElevAflevering.aspx?elevid=${student.studentId}&exerciseid=${item.id}"
         val cacheKey = "assignment_detail_${student.studentId}_${item.id}"
+        val pageUrl = LectioUrls.buildUrl(student.gymId, path).toString()
         val cached = cache.getWithMeta(cacheKey)
         if (!forceRefresh && cached?.freshness(CachePolicy.MUTABLE_DETAIL) == CacheFreshness.FRESH) {
-            return AppResult.Success(AssignmentParser.parseDetail(cached.value, item, student.studentId))
+            return AppResult.Success(AssignmentParser.parseDetail(cached.value, item, student.studentId, pageUrl))
         }
         return when (val res = client.get(path)) {
             is AppResult.Failure -> AppResult.Success(
-                cached?.let { AssignmentParser.parseDetail(it.value, item, student.studentId) }
+                cached?.let { AssignmentParser.parseDetail(it.value, item, student.studentId, pageUrl) }
                     ?: AssignmentDetail(item = item, description = item.note),
             )
             is AppResult.Success -> {
                 cache.put(cacheKey, res.data.body)
-                AppResult.Success(AssignmentParser.parseDetail(res.data.body, item, student.studentId))
+                AppResult.Success(AssignmentParser.parseDetail(res.data.body, item, student.studentId, pageUrl))
             }
         }
     }
