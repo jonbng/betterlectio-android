@@ -46,6 +46,8 @@
     <string name="empty_messages">Ingen beskeder</string>
     <string name="empty_messages_hint">Når lærere eller klassen skriver, dukker det op her.</string>
     <string name="empty_messages_folder_hint">Der er ingen tråde i denne mappe lige nu.</string>
+    <string name="messages_newest_window_hint">Nyeste viser kun beskeder fra de sidste 14 dage. Ældre beskeder ligger under Egne beskeder, Med flag og Sendte beskeder.</string>
+    <string name="messages_show_own_folder">Vis Egne beskeder</string>
     <string name="empty_homework">Ingen lektier</string>
     <string name="empty_homework_hint">Når der er lektier i Lectio, vises de her. Træk ned for at opdatere.</string>
     <string name="empty_homework_all_clear">Alt klaret!</string>

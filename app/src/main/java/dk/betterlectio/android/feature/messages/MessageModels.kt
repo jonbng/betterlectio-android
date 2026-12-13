@@ -11,10 +11,11 @@ data class MessageFolder(
     companion object {
         val NEWEST = MessageFolder("-70", "Nyeste")
         val UNREAD = MessageFolder("-40", "Ulæst")
+        val FLAGGED = MessageFolder("-50", "Med flag")
         val INBOX = MessageFolder("-10", "Egne beskeder")
         val SENT = MessageFolder("-80", "Sendte beskeder")
         val DELETED = MessageFolder("-60", "Alle slettede")
-        val defaults = listOf(NEWEST, UNREAD, INBOX, SENT, DELETED)
+        val defaults = listOf(NEWEST, UNREAD, INBOX, FLAGGED, SENT, DELETED)
     }
 }
 

@@ -118,6 +118,7 @@ import dk.betterlectio.android.core.i18n.asString
 import dk.betterlectio.android.feature.attachments.AttachmentMime
 import dk.betterlectio.android.feature.messages.ComposeAttachment
 import dk.betterlectio.android.feature.messages.MessageSearch
+import dk.betterlectio.android.feature.messages.MessageFolder
 import dk.betterlectio.android.feature.messages.MessageThread
 import dk.betterlectio.android.feature.messages.MessageThreadDetail
 import dk.betterlectio.android.feature.messages.MessageReactionEmoji
@@ -469,6 +470,13 @@ private fun MessageListPane(
                                     AppListDivider()
                                 }
                             }
+                            if (state.selectedFolder.id == MessageFolder.NEWEST.id && searchQuery.isBlank()) {
+                                item(key = "newest-window-hint") {
+                                    NewestWindowHint(
+                                        onShowOwn = { viewModel.selectFolder(MessageFolder.INBOX) },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -477,30 +485,36 @@ private fun MessageListPane(
     }
 }
 
-private data class MessageDateSection(
+internal data class MessageDateSection(
     val key: String,
     val titleRes: Int,
     val threads: List<MessageThread>,
 )
 
-private fun groupThreadsByRecency(threads: List<MessageThread>): List<MessageDateSection> {
-    val today = LocalDate.now()
-    val buckets = linkedMapOf(
-        "today" to mutableListOf<MessageThread>(),
-        "yesterday" to mutableListOf(),
-        "week" to mutableListOf(),
-        "earlier" to mutableListOf(),
-    )
+/**
+ * Splits threads into today / yesterday / this week / earlier **without
+ * reordering them**: Lectio's list order is the truth (8eaa470a). A thread
+ * whose date is unknown, or that would land in a newer bucket than the one
+ * before it, stays in the previous thread's bucket.
+ */
+internal fun groupThreadsByRecency(
+    threads: List<MessageThread>,
+    today: LocalDate = LocalDate.now(),
+): List<MessageDateSection> {
+    val keys = listOf("today", "yesterday", "week", "earlier")
+    val buckets = keys.associateWith { mutableListOf<MessageThread>() }
+    var current = 0
     threads.forEach { thread ->
         val date = thread.dateChanged?.toLocalDate()
-        val key = when {
-            date == null -> "earlier"
-            date == today -> "today"
-            date == today.minusDays(1) -> "yesterday"
-            ChronoUnit.DAYS.between(date, today) in 2..6 -> "week"
-            else -> "earlier"
+        val index = when {
+            date == null -> current
+            date >= today -> 0
+            date == today.minusDays(1) -> 1
+            ChronoUnit.DAYS.between(date, today) in 2..6 -> 2
+            else -> 3
         }
-        buckets.getValue(key).add(thread)
+        current = maxOf(current, index)
+        buckets.getValue(keys[current]).add(thread)
     }
     return listOf(
         "today" to R.string.message_section_today,
@@ -1476,3 +1490,22 @@ private fun editedMessageLabel(editedAt: Instant, now: Instant): String =
         )
         is MessageEditedTimeValue.Absolute -> stringResource(R.string.message_edited_at, value.value)
     }
+
+/** Lectio's "Nyeste" only holds the last 14 days; older threads look "missing" (8eaa470a, cca92132). */
+@Composable
+private fun NewestWindowHint(onShowOwn: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+    ) {
+        Text(
+            stringResource(R.string.messages_newest_window_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(onClick = onShowOwn, contentPadding = PaddingValues(horizontal = 0.dp)) {
+            Text(stringResource(R.string.messages_show_own_folder))
+        }
+    }
+}

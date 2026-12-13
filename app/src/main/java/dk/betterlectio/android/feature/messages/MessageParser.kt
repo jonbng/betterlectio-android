@@ -12,7 +12,11 @@ import org.jsoup.nodes.Element
  */
 object MessageParser {
 
-    fun parseThreadList(html: String, fallbackFolderId: String = MessageFolder.NEWEST.id): List<MessageThread> {
+    fun parseThreadList(
+        html: String,
+        fallbackFolderId: String = MessageFolder.NEWEST.id,
+        reference: java.time.LocalDate = java.time.LocalDate.now(),
+    ): List<MessageThread> {
         val doc = Jsoup.parse(html)
         val folderId = doc.getElementById("s_m_Content_Content_ListGridSelectionTree_folders")
             ?.attr("value")
@@ -26,20 +30,20 @@ object MessageParser {
 
         if (table != null) {
             val rows = table.select("tr").drop(1)
-            val fromTable = rows.mapNotNull { row -> parseThreadRow(row, folderId) }
+            val fromTable = rows.mapNotNull { row -> parseThreadRow(row, folderId, reference) }
             if (fromTable.isNotEmpty()) return fromTable
         }
 
         // iOS mobile: div.message-list-thread-container
         val mobile = doc.select("div.message-list-thread-container")
         if (mobile.isNotEmpty()) {
-            return mobile.mapNotNull { parseMobileThread(it, folderId) }
+            return mobile.mapNotNull { parseMobileThread(it, folderId, reference) }
         }
 
         return emptyList()
     }
 
-    private fun parseThreadRow(row: Element, folderId: String): MessageThread? {
+    private fun parseThreadRow(row: Element, folderId: String, reference: java.time.LocalDate): MessageThread? {
         val cells = row.select("td")
         if (cells.size < 4) return null
 
@@ -65,7 +69,7 @@ object MessageParser {
         val dateRaw = cells.getOrNull(7)?.text()?.trim()
             ?: cells.lastOrNull()?.text()?.trim()
             ?: ""
-        val date = LectioDateUtils.parseLectioDate(dateRaw)
+        val date = LectioDateUtils.parseLectioDate(dateRaw, reference = reference)
 
         // Lectio puts a "Læst/Ulæst" action in every row, so row text cannot
         // distinguish read messages. Prefer the row class and the icon action:
@@ -98,7 +102,7 @@ object MessageParser {
         )
     }
 
-    private fun parseMobileThread(container: Element, folderId: String): MessageThread? {
+    private fun parseMobileThread(container: Element, folderId: String, reference: java.time.LocalDate): MessageThread? {
         val link = container.selectFirst("a[id*=EmneMobil], a") ?: return null
         val onclick = link.attr("onclick")
         val href = link.attr("href")
@@ -110,7 +114,7 @@ object MessageParser {
             ?: PersonRef("", null, null)
         val dateRaw = container.selectFirst(".message-list-date, .lpm-datetime, .message-list-thread-datetime, div")
             ?.text()?.trim().orEmpty()
-        val date = LectioDateUtils.parseLectioDate(dateRaw)
+        val date = LectioDateUtils.parseLectioDate(dateRaw, reference = reference)
         val unread = container.className().contains("unread", true) ||
             container.hasClass("ulæst") ||
             container.parent()?.className()?.contains("unread", true) == true

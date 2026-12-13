@@ -49,6 +49,7 @@ object LectioDateUtils {
      * - `d/M HH:mm`, `d/M`
      * - Weekday-prefixed homework dates: `fr 13/3`, `ma 16/3`
      * - `i dag HH:mm`
+     * - Weekday + time from message lists: `to 13:56` (most recent such weekday before [reference])
      *
      * Dates without a year use [defaultYear] when given; otherwise the year that puts
      * the date nearest to [reference] (so "ma 5/1" seen in December is next January,
@@ -64,6 +65,15 @@ object LectioDateUtils {
 
         // Homework overview: "fr 13/3" / "ma 16/3" (iOS parseHomeworkDate, Flutter formatTwo)
         parseWeekdayPrefixedDate(t, defaultYear, reference)?.let { return it.atStartOfDay() }
+
+        // Message lists: "to 13:56" = that weekday within the past week (today shows
+        // just "13:56"). Unparsed, these sorted below older messages (8eaa470a).
+        Regex("""^([a-zA-ZæøåÆØÅ]{2,3})\.?\s+(\d{1,2}:\d{2})$""").find(t)?.let { m ->
+            val weekday = danishWeekday(m.groupValues[1]) ?: return@let
+            val time = parseLocalTime(m.groupValues[2]) ?: return null
+            val back = ((reference.dayOfWeek.value - weekday.value) + 7) % 7
+            return LocalDateTime.of(reference.minusDays(if (back == 0) 7L else back.toLong()), time)
+        }
 
         // "d/M H:mm" (no year)
         Regex("""^(\d{1,2})/(\d{1,2})\s+(\d{1,2}:\d{2})$""").find(t)?.let { m ->
@@ -91,7 +101,7 @@ object LectioDateUtils {
                     pattern.contains("H") && pattern.contains("yyyy") ->
                         LocalDateTime.parse(t, fmt)
                     pattern == "HH:mm" || pattern == "H:mm" ->
-                        LocalDateTime.of(LocalDate.now(), LocalTime.parse(t, fmt))
+                        LocalDateTime.of(reference, LocalTime.parse(t, fmt))
                     else -> LocalDate.parse(t, fmt).atStartOfDay()
                 }
             } catch (_: Exception) {
@@ -102,7 +112,7 @@ object LectioDateUtils {
         val todayMatch = Regex("""i dag\s+(\d{1,2}:\d{2})""", RegexOption.IGNORE_CASE).find(t)
         if (todayMatch != null) {
             val time = parseLocalTime(todayMatch.groupValues[1]) ?: return null
-            return LocalDateTime.of(LocalDate.now(), time)
+            return LocalDateTime.of(reference, time)
         }
         return null
     }
