@@ -23,6 +23,7 @@ import dk.betterlectio.android.feature.referral.referralUnlockProgress
 import dk.betterlectio.android.feature.review.ReviewPromptCoordinator
 import dk.betterlectio.android.feature.review.ReviewTrigger
 import dk.betterlectio.android.feature.schedule.LessonDetail
+import dk.betterlectio.android.feature.schedule.PendingScheduleDate
 import dk.betterlectio.android.feature.schedule.PrivateEventDraft
 import dk.betterlectio.android.feature.schedule.PrivateEventIds
 import dk.betterlectio.android.feature.schedule.ScheduleDay
@@ -88,6 +89,7 @@ class ScheduleViewModel @Inject constructor(
     private val referralCoordinator: ReferralCoordinator,
     private val reviewPromptCoordinator: ReviewPromptCoordinator,
     private val wearPublisher: PhoneWearSchedulePublisher,
+    private val pendingScheduleDate: PendingScheduleDate,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -132,6 +134,12 @@ class ScheduleViewModel @Inject constructor(
         // Prefetch adjacent weeks for smooth day/week swipes
         ensureWeekLoaded(today.minusWeeks(1), force = false)
         ensureWeekLoaded(today.plusWeeks(1), force = false)
+        // Notification tap on a changed/cancelled lesson → open that day.
+        viewModelScope.launch {
+            pendingScheduleDate.pending.collect { date ->
+                if (date != null) pendingScheduleDate.consume()?.let(::selectDate)
+            }
+        }
     }
 
     fun accentArgbFor(event: ScheduleEvent): Long = settings.accentArgbFor(event)

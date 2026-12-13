@@ -46,6 +46,10 @@ class LiveLessonNotifier @Inject constructor(
 
     fun update(events: List<ScheduleEvent>, now: LocalDateTime = LocalDateTime.now()) {
         if (BuildConfig.ADMIN_BUILD) return
+        if (!settings.notifLiveLesson.value) {
+            nm.cancel(notifId)
+            return
+        }
         val projection = LiveLessonBoundary.project(events, now)
         if (projection == null || !nm.areNotificationsEnabled()) {
             nm.cancel(notifId)

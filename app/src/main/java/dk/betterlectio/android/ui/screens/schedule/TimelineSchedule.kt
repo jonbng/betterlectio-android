@@ -47,6 +47,7 @@ import dk.betterlectio.android.R
 import dk.betterlectio.android.feature.directory.DirectoryEntityKind
 import dk.betterlectio.android.feature.schedule.EventStatus
 import dk.betterlectio.android.feature.schedule.ScheduleEvent
+import dk.betterlectio.android.feature.schedule.lessonActivitySubtitle
 import dk.betterlectio.android.feature.schedule.ScheduleMultiDay
 import dk.betterlectio.android.feature.schedule.timeLabelText
 import dk.betterlectio.android.ui.components.LeadingAccentBar
@@ -179,8 +180,10 @@ fun TimelineDayView(
                             .coerceAtLeast(MinCardHeight)
                         val placement = overlapPlacement(layout, layouts)
                         val cancelled = event.status == EventStatus.CANCELLED
+                        val cardTitle = displayTitle(event)
                         ModernScheduleCard(
-                            title = displayTitle(event),
+                            title = cardTitle,
+                            subtitle = lessonActivitySubtitle(event, cardTitle),
                             room = event.room,
                             teacher = event.teacher,
                             teacherId = event.teacherId,
@@ -311,6 +314,8 @@ private fun ModernScheduleCard(
     onClick: () -> Unit,
     showTeacherAvatar: Boolean = false,
     teacherId: String? = null,
+    /** Teacher's own lesson title ("Kemi workshop"), shown under the subject. */
+    subtitle: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val cancelled = status == EventStatus.CANCELLED
@@ -374,6 +379,18 @@ private fun ModernScheduleCard(
                         contentDescription = null,
                         modifier = Modifier.size(14.dp),
                         tint = if (cancelled) metaColor else accent.copy(alpha = 0.8f),
+                    )
+                }
+                // Lesson title on the card itself, not only in the sheet (a5f0019a).
+                subtitle?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = titleColor.copy(alpha = titleColor.alpha * 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textDecoration = if (cancelled) TextDecoration.LineThrough else null,
                     )
                 }
                 val meta = buildList {
@@ -606,6 +623,16 @@ fun StandardDayList(
                         overflow = TextOverflow.Ellipsis,
                         textDecoration = if (cancelled) TextDecoration.LineThrough else null,
                     )
+                    lessonActivitySubtitle(event, displayTitle(event))?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Text(
                         event.timeLabelText(),
                         style = MaterialTheme.typography.labelMedium,

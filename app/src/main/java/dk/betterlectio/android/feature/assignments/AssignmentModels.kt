@@ -34,6 +34,8 @@ data class AssignmentSubmission(
     val comment: String? = null,
     val documentName: String? = null,
     val documentUrl: String? = null,
+    /** Written by a teacher (returned file / feedback), not by the student. */
+    val isTeacher: Boolean = false,
 )
 
 data class AssignmentDetail(

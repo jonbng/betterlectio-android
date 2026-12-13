@@ -12,6 +12,7 @@ import androidx.work.workDataOf
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dk.betterlectio.android.BuildConfig
 import dk.betterlectio.android.feature.schedule.ScheduleEvent
+import dk.betterlectio.android.feature.settings.SettingsStore
 import timber.log.Timber
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -25,12 +26,18 @@ import javax.inject.Singleton
 @Singleton
 class LiveLessonScheduler @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val settings: SettingsStore,
 ) {
     fun scheduleBoundaries(
         events: List<ScheduleEvent>,
         now: LocalDateTime = LocalDateTime.now(),
     ) {
         if (BuildConfig.ADMIN_BUILD) return
+        // Live lesson turned off: no boundary wake-ups (and no schedule reads they trigger).
+        if (!settings.notifLiveLesson.value) {
+            cancel()
+            return
+        }
         val next = LiveLessonBoundary.nextRefreshBoundary(events, now) ?: run {
             cancel()
             return
