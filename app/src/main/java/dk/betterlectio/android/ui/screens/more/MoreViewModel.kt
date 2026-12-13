@@ -489,7 +489,10 @@ class MoreViewModel @Inject constructor(
         val numericId = DirectoryParser.numericId(entity.id)
         val profileDeferred = async { studentProfileService.getStudent(numericId) }
         val scheduleDeferred = async { roomScheduleRepo.loadPersonWeek(entity, year, week) }
-        val profile = profileDeferred.await()
+        // Name protection: never fill in a name or custom picture Lectio withholds
+        // from this viewer (feedback 0da63f53). Own profile is exempt.
+        val isOwnProfile = numericId.isNotEmpty() && numericId == session.currentStudent?.studentId
+        val profile = profileDeferred.await()?.guardedFor(entity.name, isOwnProfile)
         when (val res = scheduleDeferred.await()) {
             is AppResult.Success -> _state.update {
                 it.copy(

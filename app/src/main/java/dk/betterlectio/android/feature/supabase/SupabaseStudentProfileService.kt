@@ -1,7 +1,9 @@
 package dk.betterlectio.android.feature.supabase
 
 import dk.betterlectio.android.feature.directory.StudentProfile
+import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.rpc
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -23,19 +25,46 @@ class SupabaseStudentProfileService @Inject constructor(
         val client = manager.client ?: return null
         return try {
             if (manager.awaitSessionReady() !is SupabaseSessionState.Ready) return null
-            client.postgrest.rpc(
+            val profile = client.postgrest.rpc(
                 function = "get_student_profile",
                 parameters = GetStudentProfileParams(id),
             )
                 .decodeList<StudentProfileRow>()
                 .firstOrNull()
                 ?.toProfile()
+                ?: return null
+            profile.copy(lectioFirstName = fetchLectioFirstName(id))
         } catch (e: Exception) {
             Timber.w(e, "student profile fetch failed for id=%s", id)
             null
         }
     }
+
+    /**
+     * Scraped Lectio first name for the name-protection check (same-school RLS read,
+     * like the extension's `useSchoolStudents`). Null on failure: the check then falls
+     * back to rejecting empty/placeholder Lectio names only.
+     */
+    private suspend fun fetchLectioFirstName(id: String): String? = try {
+        manager.client
+            ?.from("students")
+            ?.select(columns = Columns.list("lectio_first_name")) {
+                filter { eq("id", id) }
+            }
+            ?.decodeList<LectioFirstNameRow>()
+            ?.firstOrNull()
+            ?.lectioFirstName
+            ?.takeIf { it.isNotBlank() }
+    } catch (e: Exception) {
+        Timber.w(e, "student lectio_first_name fetch failed for id=%s", id)
+        null
+    }
 }
+
+@Serializable
+private data class LectioFirstNameRow(
+    @SerialName("lectio_first_name") val lectioFirstName: String? = null,
+)
 
 @Serializable
 private data class GetStudentProfileParams(
