@@ -670,4 +670,20 @@
     <string name="notif_history_homework">Lektier til i morgen: %1$d</string>
     <string name="assignment_deadline_exact">Frist: %1$s</string>
     <string name="assignment_entry_teacher">Lærer</string>
+    <!-- Spørgeskemaer -->
+    <string name="more_questionnaires">Spørgeskemaer</string>
+    <string name="questionnaires_hint">Du svarer i Lectios egen formular. Det er Lectio, der sender dit svar.</string>
+    <string name="questionnaires_section_open">Åbne for besvarelse</string>
+    <string name="questionnaires_section_results">Resultater</string>
+    <string name="questionnaires_none_open">Ingen spørgeskemaer venter på dit svar.</string>
+    <string name="questionnaires_empty">Ingen spørgeskemaer</string>
+    <string name="questionnaires_empty_hint">Når en lærer sender et spørgeskema til dig, dukker det op her.</string>
+    <string name="questionnaires_open_lectio_page">Åbn Lectios spørgeskemaside</string>
+    <string name="questionnaires_deadline">Svarfrist %1$s</string>
+    <string name="questionnaires_results_until">Kan ses til %1$s</string>
+    <string name="questionnaires_answered">Besvaret</string>
+    <string name="questionnaires_anonymous">Anonym</string>
+    <string name="questionnaires_webview_subtitle">Lectio · dit svar sendes af Lectio</string>
+    <string name="questionnaires_logout_blocked">Log ud virker ikke her. Brug Log ud under Mere.</string>
+    <string name="questionnaires_session_retry">Lectio bad om login. Prøv at åbne spørgeskemaet igen.</string>
 </resources>

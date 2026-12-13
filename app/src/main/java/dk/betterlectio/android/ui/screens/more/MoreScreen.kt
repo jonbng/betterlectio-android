@@ -125,6 +125,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import dk.betterlectio.android.ui.screens.questionnaires.QuestionnairesContent
+import androidx.compose.material.icons.automirrored.outlined.Assignment
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import dk.betterlectio.android.R
@@ -300,6 +302,7 @@ fun MoreScreen(
                             state.destination == MoreDestination.STUDIEKORT -> stringResource(R.string.more_studiekort)
                             state.destination == MoreDestination.PLANS -> stringResource(R.string.more_plans)
                             state.destination == MoreDestination.MODULE_STATS -> stringResource(R.string.more_module_stats)
+                            state.destination == MoreDestination.QUESTIONNAIRES -> stringResource(R.string.more_questionnaires)
                             state.destination == MoreDestination.TERM -> stringResource(R.string.more_term)
                             state.destination == MoreDestination.SETTINGS -> stringResource(R.string.more_settings)
                             state.destination == MoreDestination.REFERRAL -> stringResource(R.string.more_referral)
@@ -784,6 +787,9 @@ fun MoreScreen(
                     }
                 }
             }
+            MoreDestination.QUESTIONNAIRES -> QuestionnairesContent(
+                modifier = Modifier.padding(padding),
+            )
             MoreDestination.MODULE_STATS -> LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -2765,6 +2771,13 @@ private fun MoreRoot(
             )
         }
         // Study plan is temporarily hidden from the menu; implementation kept under MoreDestination.PLANS.
+        item {
+            MoreLink(
+                icon = Icons.AutoMirrored.Outlined.Assignment,
+                title = stringResource(R.string.more_questionnaires),
+                onClick = { onNavigate(MoreDestination.QUESTIONNAIRES) },
+            )
+        }
         item {
             MoreLink(
                 icon = Icons.Default.BarChart,
