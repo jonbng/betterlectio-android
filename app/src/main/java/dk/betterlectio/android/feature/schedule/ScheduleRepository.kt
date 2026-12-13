@@ -10,6 +10,8 @@ import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
 import dk.betterlectio.android.core.util.LectioDateUtils
+import dk.betterlectio.android.feature.calendarfeed.CalendarFeedWeekSync
+import dk.betterlectio.android.feature.calendarfeed.SchoolYearGuard
 import dk.betterlectio.android.feature.demo.DemoData
 import dk.betterlectio.android.feature.directory.DirectoryEntity
 import dk.betterlectio.android.feature.directory.DirectoryEntityKind
@@ -20,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import timber.log.Timber
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -33,6 +36,7 @@ class ScheduleRepository @Inject constructor(
     private val session: SessionController,
     private val supabaseSchedule: SupabaseScheduleService,
     private val directoryRepo: DirectoryRepository,
+    private val calendarFeedWeekSync: CalendarFeedWeekSync,
 ) {
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** Demo/local private events created this session (also used when Lectio POST is unavailable). */
@@ -78,8 +82,19 @@ class ScheduleRepository @Inject constructor(
                 // Best-effort remote schedule sync (iOS: SupabaseScheduleService.syncWeek)
                 val events = weekData.days.flatMap { it.events }
                 val weekKey = ScheduleIdentity.weekKey(year, week)
+                val html = res.data.body
                 syncScope.launch {
+                    // Never write a page from another school year (selected in the Lectio
+                    // session) or for a different week than requested: it would replace this
+                    // week's lessons in the backend and in the student's calendar feed.
+                    if (!SchoolYearGuard.isSafeToSync(html, year, week)) {
+                        Timber.i("Skipping remote sync for %s: other school year or week selected in Lectio", weekKey)
+                        return@launch
+                    }
                     supabaseSchedule.syncWeek(student.studentId, weekKey, events)
+                    if (year == LectioDateUtils.isoWeekYear() && week == LectioDateUtils.isoWeek()) {
+                        calendarFeedWeekSync.maybeSyncAhead()
+                    }
                 }
                 AppResult.Success(weekData)
             }

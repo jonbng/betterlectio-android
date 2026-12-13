@@ -1052,6 +1052,12 @@ fun MoreScreen(
                     AppListDivider()
                 }
 
+                item { SectionHeader(stringResource(R.string.calendar_feed_title)) }
+                item {
+                    CalendarFeedCard()
+                    AppListDivider()
+                }
+
                 item { SectionHeader(stringResource(R.string.settings_messages)) }
                 item {
                     ListItem(
