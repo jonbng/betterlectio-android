@@ -242,6 +242,42 @@ class LectioSessionLockTest {
     }
 
     @Test
+    fun image_loads_in_parallel_with_a_rotating_request_never_present_the_key() = runBlocking {
+        // Coil's client is outside the session lock and loads avatars in parallel with the
+        // engine. At app open with an idled-out session that is exactly the moment the engine
+        // rotates the key: the image requests must not present it (only the session id).
+        lectio.autologinDelayMs = 300
+        store.saveStudent(dk.betterlectio.android.core.model.Student(studentId = student, gymId = 1, name = "T"))
+        val imageClient = OkHttpClient.Builder()
+            .followRedirects(false)
+            .retryOnConnectionFailure(false)
+            .cookieJar(okhttp3.CookieJar.NO_COOKIES)
+            .addInterceptor(LectioAuthInterceptor(store))
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> =
+                    listOf(InetAddress.getLoopbackAddress())
+            })
+            .build()
+        fun loadImage(i: Int): Int {
+            val url = server.url("/lectio/1/GetImage.aspx?pictureid=$i").newBuilder().host("www.lectio.dk").build()
+            return imageClient.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { it.code }
+        }
+
+        val rotating = async(Dispatchers.IO) { engine.execute(request(), store.loadCredentials(student)!!) }
+        withTimeout(5_000) { while (lectio.presentedKeys.isEmpty()) delay(5) }
+        // Images fired while the rotation is in flight (stale session in the jar).
+        (1..6).map { i -> async(Dispatchers.IO) { loadImage(i) } }.awaitAll()
+        assertTrue(rotating.await().response.body.contains("skema"))
+        // Stale-session images just fail (no rotation); they never present K0 a second time.
+        assertFalse("reuse detector tripped", lectio.revoked)
+        assertEquals(1, lectio.rotations.get())
+        assertEquals(listOf("K0"), lectio.presentedKeys.toList())
+        // Once the engine stored the rotated session, images load with it.
+        assertEquals(200, loadImage(99))
+        assertFalse(lectio.revoked)
+    }
+
+    @Test
     fun control_unserialized_clients_trip_the_reuse_detector() {
         // What the session lock prevents: two clients (e.g. engine + an image loader outside
         // the gate) present the same pre-rotation jar after the session idled out.
