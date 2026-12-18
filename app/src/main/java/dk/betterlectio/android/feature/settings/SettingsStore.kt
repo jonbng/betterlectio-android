@@ -88,6 +88,15 @@ class SettingsStore @Inject constructor(
     private val _disableSignature = MutableStateFlow(prefs.getBoolean("disable_signature", false))
     val disableSignature: StateFlow<Boolean> = _disableSignature.asStateFlow()
 
+    /**
+     * The student's own absence limit in percent (default 10 %). Lives only on this phone:
+     * schools differ, and Lectio has no field for it.
+     */
+    private val _absenceLimitPercent = MutableStateFlow(
+        normalizeAbsenceLimit(prefs.getFloat(KEY_ABSENCE_LIMIT, DEFAULT_ABSENCE_LIMIT.toFloat()).toDouble()),
+    )
+    val absenceLimitPercent: StateFlow<Double> = _absenceLimitPercent.asStateFlow()
+
     private val _extensionInviteDismissed =
         MutableStateFlow(prefs.getBoolean(KEY_EXTENSION_INVITE_DISMISSED, false))
     val extensionInviteDismissed: StateFlow<Boolean> = _extensionInviteDismissed.asStateFlow()
@@ -187,6 +196,12 @@ class SettingsStore @Inject constructor(
     fun setNotifLiveLesson(v: Boolean) {
         prefs.edit { putBoolean("notif_live_lesson", v) }
         _notifLiveLesson.value = v
+    }
+
+    fun setAbsenceLimitPercent(value: Double) {
+        val normalized = normalizeAbsenceLimit(value)
+        prefs.edit { putFloat(KEY_ABSENCE_LIMIT, normalized.toFloat()) }
+        _absenceLimitPercent.value = normalized
     }
 
     fun setDisableSignature(v: Boolean) {
@@ -588,6 +603,17 @@ class SettingsStore @Inject constructor(
         private const val KEY_EXTENSION_INVITE_DISMISSED = "extension_invite_dismissed"
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
         private const val KEY_USE_SUBJECT_COLORS = "use_subject_colors"
+        private const val KEY_ABSENCE_LIMIT = "absence_limit_percent"
+        const val DEFAULT_ABSENCE_LIMIT = 10.0
+        const val MIN_ABSENCE_LIMIT = 1.0
+        const val MAX_ABSENCE_LIMIT = 50.0
+
+        /** Clamp to 1–50 % in half-percent steps; junk falls back to 10 %. */
+        fun normalizeAbsenceLimit(value: Double): Double {
+            if (!value.isFinite()) return DEFAULT_ABSENCE_LIMIT
+            val halfSteps = kotlin.math.round(value * 2) / 2
+            return halfSteps.coerceIn(MIN_ABSENCE_LIMIT, MAX_ABSENCE_LIMIT)
+        }
         private const val EXTENSION_INVITE_LAUNCH_THRESHOLD = 4
 
         /** Status-mode schedule accents (web extension blue / green / red). */

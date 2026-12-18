@@ -17,11 +17,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dk.betterlectio.android.feature.absence.AbsenceForecast
 
 /**
  * Percentage circle — iOS AbsenceView / Flutter absence_percentage_circle.
  * @param fraction 0.0–1.0 absence rate
  * @param approved when true, shows a green check (iOS godskrevet indicator)
+ * @param limitPercent the student's own limit (e.g. 10.0). When set, a full ring means
+ *   "at the limit" and the colour says how close you are; the label stays the real %.
  */
 @Composable
 fun AbsenceRing(
@@ -34,10 +37,17 @@ fun AbsenceRing(
     approved: Boolean = false,
     /** One decimal like iOS "%.1f%%"; false uses whole percent for compact entry rings. */
     oneDecimal: Boolean = true,
+    limitPercent: Double? = null,
 ) {
     val pct = (fraction * 100).coerceIn(0.0, 100.0)
+    val sweepFraction = if (limitPercent != null) {
+        AbsenceForecast.limitFill(pct, limitPercent)
+    } else {
+        fraction.coerceIn(0.0, 1.0)
+    }
     val color = when {
         approved -> Color(0xFF2E7D32)
+        limitPercent != null && limitPercent > 0 -> limitBandColor(pct / limitPercent)
         useSummaryBands -> summaryBandColor(pct)
         else -> entryBandColor(pct)
     }
@@ -55,7 +65,7 @@ fun AbsenceRing(
             drawArc(
                 color = color,
                 startAngle = -90f,
-                sweepAngle = (360f * fraction.toFloat()).coerceIn(0f, 360f),
+                sweepAngle = (360f * sweepFraction.toFloat()).coerceIn(0f, 360f),
                 useCenter = false,
                 style = stroke,
             )
@@ -77,6 +87,16 @@ fun AbsenceRing(
             )
         }
     }
+}
+
+/**
+ * Colour against a personal limit: [ratio] = absence % / limit %.
+ * Green well under, amber from 80 % of the limit, red at or over it.
+ */
+fun limitBandColor(ratio: Double): Color = when {
+    ratio < 0.8 -> Color(0xFF2E7D32)
+    ratio < 1.0 -> Color(0xFFEF6C00)
+    else -> Color(0xFFC62828)
 }
 
 /** iOS AbsenceViewModel.absenceColor */
