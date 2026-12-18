@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.net.URI
 import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -53,21 +54,22 @@ class AndroidWebViewCookieExtractor @Inject constructor(
         val cm = CookieManager.getInstance()
         cm.flush()
 
-        val map = linkedMapOf<String, String>()
+        val probes = mutableListOf<Pair<String, String>>()
         for (url in cookieProbeUrls(schoolId)) {
             val raw = cm.getCookie(url) ?: continue
-            val parsed = parseCookieHeader(raw)
             if (BuildConfig.DEBUG) {
+                val names = parseCookieHeader(raw).map { it.first }
                 Timber.d(
                     "WebView cookie probe url=%s names=%s hasAutologin=%s hasSession=%s",
                     url,
-                    parsed.keys.sorted().joinToString(","),
-                    parsed.containsKey(COOKIE_AUTOLOGIN),
-                    parsed.containsKey(COOKIE_SESSION_ID),
+                    names.sorted().joinToString(","),
+                    COOKIE_AUTOLOGIN in names,
+                    COOKIE_SESSION_ID in names,
                 )
             }
-            map.putAll(parsed)
+            probes += url to raw
         }
+        val map = mergeProbeCookies(probes)
 
         if (map.isEmpty()) {
             Timber.w("WebView CookieManager: no cookies for lectio.dk probes")
@@ -139,18 +141,86 @@ class AndroidWebViewCookieExtractor @Inject constructor(
         }
     }
 
-    internal fun parseCookieHeader(header: String): Map<String, String> {
-        return header.split(';')
-            .map { it.trim() }
-            .mapNotNull { part ->
-                val eq = part.indexOf('=')
-                if (eq <= 0) null
-                else part.substring(0, eq).trim() to part.substring(eq + 1).trim()
-            }
-            .toMap()
-    }
-
     companion object {
+        private const val PREFERRED_HOST = "www.lectio.dk"
+
+        /** `name=value` pairs of one `CookieManager.getCookie` string, in order and with repeats. */
+        internal fun parseCookieHeader(header: String): List<Pair<String, String>> {
+            return header.split(';')
+                .map { it.trim() }
+                .mapNotNull { part ->
+                    val eq = part.indexOf('=')
+                    if (eq <= 0) null
+                    else part.substring(0, eq).trim() to part.substring(eq + 1).trim()
+                }
+        }
+
+        /**
+         * Merges the cookie strings of several probe URLs into one value per name.
+         *
+         * `CookieManager.getCookie` only says which cookies would be sent to a URL, not their
+         * host or path, so both are inferred from where a value shows up:
+         * - host: a value seen on `www.lectio.dk` beats one only seen on `lectio.dk`, and one seen
+         *   only on www (a host-only cookie) beats one also seen on the apex (a Domain cookie);
+         * - path: a cookie is sent to every URL under its path, so its path is the common
+         *   directory of all probes it appeared on. The longest such path wins;
+         * - then the value from the later probe.
+         */
+        internal fun mergeProbeCookies(probes: List<Pair<String, String>>): LinkedHashMap<String, String> {
+            val sightings = LinkedHashMap<Pair<String, String>, Sighting>()
+            probes.forEachIndexed { order, (url, raw) ->
+                val uri = runCatching { URI(url) }.getOrNull()
+                val onWww = uri?.host.equals(PREFERRED_HOST, ignoreCase = true)
+                val dir = probeDirectory(uri?.rawPath)
+                for (pair in parseCookieHeader(raw)) {
+                    val sighting = sightings.getOrPut(pair) { Sighting() }
+                    if (onWww) sighting.wwwDirs += dir else sighting.otherDirs += dir
+                    sighting.lastOrder = order
+                }
+            }
+            val best = LinkedHashMap<String, Pair<String, Rank>>()
+            for ((pair, sighting) in sightings) {
+                val (name, value) = pair
+                val onWww = sighting.wwwDirs.isNotEmpty()
+                val rank = Rank(
+                    onWww = if (onWww) 1 else 0,
+                    hostOnly = if (onWww && sighting.otherDirs.isEmpty()) 1 else 0,
+                    pathLength = commonDirectory(if (onWww) sighting.wwwDirs else sighting.otherDirs).length,
+                    order = sighting.lastOrder,
+                )
+                val current = best[name]
+                if (current == null || RANK_ORDER.compare(rank, current.second) >= 0) {
+                    best[name] = value to rank
+                }
+            }
+            return best.mapValuesTo(LinkedHashMap()) { it.value.first }
+        }
+
+        private class Sighting {
+            val wwwDirs = mutableListOf<String>()
+            val otherDirs = mutableListOf<String>()
+            var lastOrder = 0
+        }
+
+        private class Rank(val onWww: Int, val hostOnly: Int, val pathLength: Int, val order: Int)
+
+        private val RANK_ORDER: Comparator<Rank> =
+            compareBy<Rank>({ it.onWww }, { it.hostOnly }, { it.pathLength }, { it.order })
+
+        /** "/lectio/94/forside.aspx" → "/lectio/94/"; "" or null → "/". */
+        private fun probeDirectory(path: String?): String {
+            if (path.isNullOrEmpty()) return "/"
+            return path.substring(0, path.lastIndexOf('/') + 1).ifEmpty { "/" }
+        }
+
+        /** Longest directory prefix shared by all [dirs] ("/lectio/94/" + "/lectio/" → "/lectio/"). */
+        private fun commonDirectory(dirs: List<String>): String {
+            if (dirs.isEmpty()) return "/"
+            var prefix = dirs.first()
+            for (dir in dirs.drop(1)) prefix = prefix.commonPrefixWith(dir)
+            return prefix.substring(0, prefix.lastIndexOf('/') + 1).ifEmpty { "/" }
+        }
+
         /**
          * Broad probe set — CookieManager only returns cookies that would be sent to each URL.
          * Include school-agnostic /lectio/ paths so path-scoped cookies still surface.
