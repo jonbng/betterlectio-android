@@ -1,5 +1,6 @@
 package dk.betterlectio.android.feature.absence
 
+import dk.betterlectio.android.core.lectio.scrape.LectioHtml
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -37,6 +38,9 @@ sealed interface AbsenceCauseSaveCheck {
 
     /** Lectio re-rendered the form: with a validation text when it gave one. */
     data class Rejected(val message: String?) : AbsenceCauseSaveCheck
+
+    /** Lectio answered with its login page: the session ran out and nothing was saved. */
+    data object LoggedOut : AbsenceCauseSaveCheck
 }
 
 object AbsenceCauseFormParser {
@@ -132,6 +136,8 @@ object AbsenceCauseFormParser {
         sentValue: String,
         sentNote: String,
     ): AbsenceCauseSaveCheck {
+        // Logged out mid-save: Lectio shows its login page and nothing was stored.
+        if (LectioHtml.isLoginPageUrl(finalPath)) return AbsenceCauseSaveCheck.LoggedOut
         val doc = Jsoup.parse(html)
         validationMessage(doc)?.let { return AbsenceCauseSaveCheck.Rejected(it) }
         val stillOnForm = finalPath.lowercase().contains("fravaer_aarsag.aspx")

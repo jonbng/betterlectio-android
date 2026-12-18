@@ -143,6 +143,7 @@ class AbsenceRepository @Inject constructor(
                     cache.remove("absence_${student.studentId}")
                     AppResult.Success(Unit)
                 }
+                AbsenceCauseSaveCheck.LoggedOut -> AppResult.Failure(AppError.SessionExpired)
                 is AbsenceCauseSaveCheck.Rejected ->
                     AppResult.Failure(AppError.Parsing(check.message ?: CAUSE_REJECTED))
             }

@@ -718,7 +718,7 @@
     <string name="absence_limit_edit_title">Your absence limit</string>
     <string name="absence_limit_note">Your school may use a different limit – it’s only saved on this phone</string>
     <string name="absence_limit_value">%1$s %%</string>
-    <string name="absence_limit_reset">Use 10 %%</string>
+    <string name="absence_limit_reset" formatted="false">Use 10 %</string>
     <string name="absence_limit_ring_cd">%1$s absence. Your limit is %2$s.</string>
     <plurals name="absence_limit_room">
         <item quantity="one">You can miss %1$d more module this year</item>

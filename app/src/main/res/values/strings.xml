@@ -716,7 +716,7 @@
     <string name="absence_limit_edit_title">Din fraværsgrænse</string>
     <string name="absence_limit_note">Din skole kan have en anden grænse – den gemmes kun på telefonen</string>
     <string name="absence_limit_value">%1$s %%</string>
-    <string name="absence_limit_reset">Brug 10 %%</string>
+    <string name="absence_limit_reset" formatted="false">Brug 10 %</string>
     <string name="absence_limit_ring_cd">%1$s fravær. Din grænse er %2$s.</string>
     <plurals name="absence_limit_room">
         <item quantity="one">Du har plads til %1$d modul mere i år</item>

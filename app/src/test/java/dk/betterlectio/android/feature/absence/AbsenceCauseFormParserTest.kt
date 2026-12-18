@@ -130,6 +130,19 @@ class AbsenceCauseFormParserTest {
     }
 
     @Test
+    fun `save check - Lectio's login page means logged out, not saved`() {
+        assertEquals(
+            AbsenceCauseSaveCheck.LoggedOut,
+            AbsenceCauseFormParser.checkSaveResponse(
+                html = "<html><body>Log ind</body></html>",
+                finalPath = "/lectio/999/login.aspx",
+                sentValue = "14",
+                sentNote = "",
+            ),
+        )
+    }
+
+    @Test
     fun `save check - validation text wins`() {
         val html = """<form><span class="field-validation-error">Vælg en årsag</span>
             <select name="s${'$'}m${'$'}Content${'$'}Content${'$'}StudentReasonDD${'$'}dd"><option value="1">Sygdom</option></select></form>"""
