@@ -688,4 +688,8 @@
     <string name="questionnaires_webview_subtitle">Lectio · Lectio sends your answer</string>
     <string name="questionnaires_logout_blocked">Log out doesn\'t work here. Use Log out under More.</string>
     <string name="questionnaires_session_retry">Lectio asked you to log in. Try opening the questionnaire again.</string>
+    <string name="login_mitid_return_hint">Once you\'ve approved in MitID, come back to BetterLectio.</string>
+    <string name="login_schools_offline_hint">We need internet to load the schools. You can try the demo in the meantime.</string>
+    <string name="login_schools_error_title">Couldn\'t load the schools</string>
+    <string name="login_schools_error_hint">Try again in a moment. You can try the demo in the meantime.</string>
 </resources>

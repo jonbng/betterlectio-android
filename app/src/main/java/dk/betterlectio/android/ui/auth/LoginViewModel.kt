@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import timber.log.Timber
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
@@ -26,9 +27,14 @@ data class LoginUiState(
     val query: String = "",
     val selected: School? = null,
     val loadingSchools: Boolean = true,
+    /** Why the school list couldn't load (offline, Lectio down …). Separate from login [error]. */
+    val schoolsError: AppError? = null,
     val loggingIn: Boolean = false,
     val showWebView: Boolean = false,
+    /** Login failure (session install after MitID). */
     val error: AppError? = null,
+    /** MitID app was opened; the WebView waits for the user to approve and come back. */
+    val mitIdAwaitingApp: Boolean = false,
     /** Non-null when appswitch Intent could not open MitID (e.g. app not installed). */
     val mitIdAppSwitchError: String? = null,
     /** Persisted last school for one-tap MitID after logout / session expiry. */
@@ -41,6 +47,36 @@ data class LoginUiState(
 ) {
     val showResume: Boolean
         get() = lastSchool != null && !choosingOtherSchool
+
+    /** Nothing to pick from and we know why: show the error state with retry (and demo). */
+    val showSchoolsError: Boolean
+        get() = !loadingSchools && schools.isEmpty() && schoolsError != null
+}
+
+/** Only real Lectio schools may open MitID; demo entries (flagged or id <= 0) never do. */
+internal fun School.canStartMitId(): Boolean = !isDemo && id > 0
+
+/**
+ * Applies a school-list load result. A failure keeps a list we already have (it is real);
+ * with nothing loaded it surfaces the error instead of an empty "no schools found".
+ */
+internal fun LoginUiState.withSchoolsResult(res: AppResult<List<School>>): LoginUiState =
+    when (res) {
+        is AppResult.Success -> copy(
+            schools = res.data,
+            filtered = filterSchools(res.data, query),
+            loadingSchools = false,
+            schoolsError = null,
+        )
+        is AppResult.Failure -> copy(
+            loadingSchools = false,
+            schoolsError = if (schools.isEmpty()) res.error else null,
+        )
+    }
+
+internal fun filterSchools(schools: List<School>, q: String): List<School> {
+    if (q.isBlank()) return schools
+    return schools.filter { it.name.contains(q, ignoreCase = true) }
 }
 
 @HiltViewModel
@@ -62,20 +98,17 @@ class LoginViewModel @Inject constructor(
 
     fun refreshSchools() {
         viewModelScope.launch {
-            _state.update { it.copy(loadingSchools = true, error = null) }
-            when (val res = schoolRepository.loadSchools()) {
-                is AppResult.Success -> _state.update {
-                    it.copy(
-                        schools = res.data,
-                        filtered = filter(res.data, it.query),
-                        loadingSchools = false,
-                    )
-                }
-                is AppResult.Failure -> _state.update {
-                    it.copy(loadingSchools = false, error = res.error)
-                }
-            }
+            _state.update { it.copy(loadingSchools = true, schoolsError = null) }
+            val res = schoolRepository.loadSchools()
+            _state.update { it.withSchoolsResult(res) }
         }
+    }
+
+    /** Back on screen (e.g. after turning Wi-Fi on): retry a failed school list once. */
+    fun retrySchoolsIfFailed() {
+        val s = _state.value
+        if (s.loadingSchools || s.schoolsError == null) return
+        refreshSchools()
     }
 
     fun onQuery(q: String) {
@@ -90,12 +123,16 @@ class LoginViewModel @Inject constructor(
      * so [startMitId] remains available as a retry.
      */
     fun select(school: School) {
-        _state.update { it.copy(selected = school, error = null) }
         if (school.isDemo) {
             enterDemo()
-        } else {
-            startMitId(source = "school_picker")
+            return
         }
+        if (!school.canStartMitId()) {
+            Timber.w("Ignoring login for non-Lectio school id=%d", school.id)
+            return
+        }
+        _state.update { it.copy(selected = school, error = null) }
+        startMitId(source = "school_picker")
     }
 
     /** One-tap MitID for the persisted last school. */
@@ -137,11 +174,12 @@ class LoginViewModel @Inject constructor(
     }
 
     fun startMitId(source: String = "retry") {
-        if (_state.value.selected == null) return
-        if (_state.value.selected?.isDemo == true) {
+        val school = _state.value.selected ?: return
+        if (school.isDemo) {
             enterDemo()
             return
         }
+        if (!school.canStartMitId()) return
         PostHog.capture(
             event = AppAnalytics.Event.AUTH_LOGIN_STARTED,
             properties = mapOf(
@@ -156,6 +194,7 @@ class LoginViewModel @Inject constructor(
                 loggingIn = false,
                 error = null,
                 mitIdAppSwitchError = null,
+                mitIdAwaitingApp = false,
             )
         }
     }
@@ -167,8 +206,21 @@ class LoginViewModel @Inject constructor(
                 showWebView = false,
                 loggingIn = false,
                 mitIdAppSwitchError = null,
+                mitIdAwaitingApp = false,
             )
         }
+    }
+
+    /** MitID app opened from the WebView; show the "come back here" hint while it waits. */
+    fun onMitIdAppSwitchLaunched(attempt: ExternalLaunchAttempt) {
+        PostHog.capture(
+            event = "mitid_app_switch_launched",
+            properties = mapOf(
+                "launch_kind" to attempt.kind.name.lowercase(),
+                "return_url" to ExternalAppLaunchPolicy.returnUrlKind(attempt.uri),
+            ),
+        )
+        _state.update { it.copy(mitIdAwaitingApp = true, mitIdAppSwitchError = null) }
     }
 
     fun onMitIdAppSwitchFailed(url: String) {
@@ -176,7 +228,7 @@ class LoginViewModel @Inject constructor(
             event = "mitid_app_switch_failed",
             properties = mapOf("url_host" to (runCatching { java.net.URI(url).host }.getOrNull() ?: "unknown")),
         )
-        _state.update { it.copy(mitIdAppSwitchError = url) }
+        _state.update { it.copy(mitIdAppSwitchError = url, mitIdAwaitingApp = false) }
     }
 
     fun clearMitIdAppSwitchError() {
@@ -189,7 +241,12 @@ class LoginViewModel @Inject constructor(
      */
     fun onWebViewLoginDetected() {
         _state.update {
-            it.copy(loggingIn = true, error = null, mitIdAppSwitchError = null)
+            it.copy(
+                loggingIn = true,
+                error = null,
+                mitIdAppSwitchError = null,
+                mitIdAwaitingApp = false,
+            )
         }
     }
 
@@ -230,7 +287,12 @@ class LoginViewModel @Inject constructor(
                         ),
                     )
                     _state.update {
-                        it.copy(loggingIn = false, showWebView = false, error = res.error)
+                        it.copy(
+                            loggingIn = false,
+                            showWebView = false,
+                            mitIdAwaitingApp = false,
+                            error = res.error,
+                        )
                     }
                 }
             }
@@ -242,8 +304,5 @@ class LoginViewModel @Inject constructor(
         // PostHog.capture("demo_entered") is called inside enterDemo()
     }
 
-    private fun filter(schools: List<School>, q: String): List<School> {
-        if (q.isBlank()) return schools
-        return schools.filter { it.name.contains(q, ignoreCase = true) }
-    }
+    private fun filter(schools: List<School>, q: String): List<School> = filterSchools(schools, q)
 }

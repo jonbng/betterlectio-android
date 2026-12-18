@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +22,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,6 +43,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,10 +57,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dk.betterlectio.android.R
+import dk.betterlectio.android.core.i18n.asString
+import dk.betterlectio.android.core.i18n.toUiText
 import dk.betterlectio.android.core.lectio.session.LastSchoolReason
 import dk.betterlectio.android.core.model.School
+import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.ui.components.AppListDivider
 import dk.betterlectio.android.ui.components.AppListPrimary
 import dk.betterlectio.android.ui.components.AppListRow
@@ -70,6 +81,16 @@ fun LoginScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+
+    // Coming back to the app (e.g. after turning Wi-Fi on) retries a failed school list.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.retrySchoolsIfFailed()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     if (state.showResume) {
         ResumeLoginContent(
@@ -138,6 +159,7 @@ fun LoginScreen(
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     placeholder = { Text(stringResource(R.string.login_search_school)) },
                     singleLine = true,
+                    enabled = !state.showSchoolsError,
                     shape = RoundedCornerShape(28.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f),
@@ -160,6 +182,12 @@ fun LoginScreen(
                     ) {
                         CircularProgressIndicator()
                     }
+                } else if (state.showSchoolsError) {
+                    SchoolsErrorState(
+                        error = state.schoolsError,
+                        onRetry = viewModel::refreshSchools,
+                        modifier = Modifier.weight(1f),
+                    )
                 } else if (state.filtered.isEmpty()) {
                     EmptyBox(
                         text = stringResource(R.string.empty_login_schools),
@@ -262,14 +290,14 @@ fun LoginScreen(
 
                         state.error?.let {
                             Text(
-                                text = it.toString(),
+                                text = it.toUiText().asString(),
                                 color = MaterialTheme.colorScheme.error,
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
 
                         state.selected?.let { school ->
-                            if (!school.isDemo) {
+                            if (school.canStartMitId()) {
                                 Text(
                                     school.name,
                                     style = MaterialTheme.typography.labelLarge,
@@ -314,13 +342,44 @@ fun LoginScreen(
             school = state.selected!!,
             loggingIn = state.loggingIn,
             appSwitchError = state.mitIdAppSwitchError,
+            awaitingMitIdApp = state.mitIdAwaitingApp,
             onDismiss = viewModel::dismissWebView,
             onLoginComplete = { callbackUrl -> viewModel.onWebViewLoginSuccess(callbackUrl) },
             onLoginDetected = viewModel::onWebViewLoginDetected,
             onAppSwitchFailed = viewModel::onMitIdAppSwitchFailed,
+            onAppSwitchLaunched = viewModel::onMitIdAppSwitchLaunched,
             onClearAppSwitchError = viewModel::clearMitIdAppSwitchError,
         )
     }
+}
+
+/**
+ * School list couldn't load and nothing is cached. Says why, offers retry; the
+ * "Prøv demo" button below stays available.
+ */
+@Composable
+private fun SchoolsErrorState(
+    error: AppError?,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val offline = error == AppError.Offline
+    EmptyBox(
+        text = if (offline) {
+            stringResource(R.string.error_offline)
+        } else {
+            stringResource(R.string.login_schools_error_title)
+        },
+        description = if (offline) {
+            stringResource(R.string.login_schools_offline_hint)
+        } else {
+            stringResource(R.string.login_schools_error_hint)
+        },
+        icon = if (offline) Icons.Outlined.CloudOff else Icons.Outlined.ErrorOutline,
+        actionLabel = stringResource(R.string.action_retry),
+        onAction = onRetry,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -375,7 +434,7 @@ private fun ResumeLoginContent(
 
             state.error?.let {
                 Text(
-                    text = it.toString(),
+                    text = it.toUiText().asString(),
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center,
@@ -427,10 +486,12 @@ private fun MitIdLoginDialog(
     school: School,
     loggingIn: Boolean,
     appSwitchError: String?,
+    awaitingMitIdApp: Boolean,
     onDismiss: () -> Unit,
     onLoginComplete: (callbackUrl: String) -> Unit,
     onLoginDetected: () -> Unit,
     onAppSwitchFailed: (String) -> Unit,
+    onAppSwitchLaunched: (ExternalLaunchAttempt) -> Unit,
     onClearAppSwitchError: () -> Unit,
 ) {
     // Block accidental back during cookie install after success callback.
@@ -520,6 +581,7 @@ private fun MitIdLoginDialog(
                             onLoginComplete = onLoginComplete,
                             onLoginDetected = onLoginDetected,
                             onExternalAppLaunchFailed = onAppSwitchFailed,
+                            onExternalAppLaunched = onAppSwitchLaunched,
                             modifier = Modifier.fillMaxSize(),
                         )
                         if (loggingIn) {
@@ -535,8 +597,39 @@ private fun MitIdLoginDialog(
                             }
                         }
                     }
+
+                    if (awaitingMitIdApp && !loggingIn && appSwitchError == null) {
+                        MitIdReturnHint()
+                    }
                 }
             }
+        }
+    }
+}
+
+/** Under the MitID waiting page: approval happens in the MitID app, login finishes here. */
+@Composable
+private fun MitIdReturnHint() {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                Icons.Outlined.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                stringResource(R.string.login_mitid_return_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
         }
     }
 }

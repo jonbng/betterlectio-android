@@ -1,8 +1,10 @@
 package dk.betterlectio.android.ui.auth
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
@@ -23,7 +25,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dk.betterlectio.android.BuildConfig
-import dk.betterlectio.android.R
 import dk.betterlectio.android.core.lectio.auth.MitIdAuthUrls
 import dk.betterlectio.android.core.lectio.model.LectioCredentials
 import dk.betterlectio.android.core.model.School
@@ -44,6 +45,8 @@ private class MitIdWebViewCallbacks {
     var onLoginDetected: () -> Unit = {}
     var onLoginComplete: (callbackUrl: String) -> Unit = {}
     var onExternalAppLaunchFailed: ((String) -> Unit)? = null
+    /** MitID (or another app) was opened; the WebView keeps waiting underneath. */
+    var onExternalAppLaunched: ((ExternalLaunchAttempt) -> Unit)? = null
     val completed = AtomicBoolean(false)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -139,6 +142,7 @@ fun MitIdWebView(
     onLoginComplete: (callbackUrl: String) -> Unit,
     onLoginDetected: () -> Unit = {},
     onExternalAppLaunchFailed: ((String) -> Unit)? = null,
+    onExternalAppLaunched: ((ExternalLaunchAttempt) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -151,6 +155,7 @@ fun MitIdWebView(
     callbacks.onLoginDetected = onLoginDetected
     callbacks.onLoginComplete = onLoginComplete
     callbacks.onExternalAppLaunchFailed = onExternalAppLaunchFailed
+    callbacks.onExternalAppLaunched = onExternalAppLaunched
 
     val webView = remember(school.id) {
         WebView(context).apply {
@@ -180,12 +185,15 @@ fun MitIdWebView(
 
                     Timber.d("MitID WebView nav: %s", url)
 
-                    // External MitID app switch — leave WebView.
+                    // External MitID app switch: hand off to the app, keep this page alive
+                    // (it continues on its own once the user approves and comes back).
                     if (MitIdAuthUrls.isExternalAppUrl(url)) {
                         val launched = launchExternalApp(context, url)
-                        if (!launched) {
-                            Timber.w("Failed to open MitID / external URL: %s", url)
+                        if (launched == null) {
+                            Timber.w("Failed to open MitID / external URL")
                             callbacks.onExternalAppLaunchFailed?.invoke(url)
+                        } else {
+                            callbacks.onExternalAppLaunched?.invoke(launched)
                         }
                         return true
                     }
@@ -300,41 +308,70 @@ fun MitIdWebView(
 }
 
 /**
- * Open MitID (or other eID) via ACTION_VIEW / intent:// parse.
- * Uses a chooser for appswitch HTTPS like Flutter's `launchChooser("Vælg app")`.
+ * Hand an external URL (MitID app switch, `intent://`, `mailto:` …) to another app.
  *
- * Do not strip `returnUrl=Chrome` — MitID needs it for same-device approval;
- * without it the app falls back to the cross-device QR flow.
+ * Follows [ExternalAppLaunchPolicy]: for MitID that is ACTION_VIEW + BROWSABLE targeted at
+ * the MitID app, started from the Activity (same task, no chooser), so when MitID finishes
+ * after approval the user lands back in BetterLectio with the login WebView still waiting.
+ * A plain ACTION_VIEW is tried only when the MitID app has no matching activity.
+ *
+ * Returns the attempt that started, or null when nothing could open the URL.
  */
-internal fun launchExternalApp(context: Context, url: String): Boolean {
-    return try {
-        val intent = buildExternalIntent(url) ?: return false
-        val chooserLabel = context.getString(R.string.login_mitid_app_chooser)
-        val launch = if (MitIdAuthUrls.isMitIdAppSwitchUrl(url) &&
-            (url.startsWith("http://", ignoreCase = true) ||
-                url.startsWith("https://", ignoreCase = true))
-        ) {
-            Intent.createChooser(intent, chooserLabel)
-        } else {
-            intent
+internal fun launchExternalApp(context: Context, url: String): ExternalLaunchAttempt? {
+    val activity = context.findActivity()
+    val attempts = ExternalAppLaunchPolicy.attemptsFor(url)
+    return ExternalAppLaunchPolicy.launchFirst(attempts) { attempt ->
+        val intent = try {
+            attempt.toIntent()
+        } catch (e: Exception) {
+            Timber.w(e, "Could not build intent for external URL (%s)", attempt.kind)
+            return@launchFirst ExternalLaunchResult.FAILED
         }
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(launch)
-        true
-    } catch (e: ActivityNotFoundException) {
-        Timber.w(e, "No activity for MitID URL: %s", url)
-        false
-    } catch (e: Exception) {
-        Timber.e(e, "Error launching MitID URL: %s", url)
-        false
+        if (activity == null) {
+            // Only reachable from a non-Activity context, where Android requires a new task.
+            Timber.w("No Activity for MitID launch; falling back to FLAG_ACTIVITY_NEW_TASK")
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            (activity ?: context).startActivity(intent)
+            Timber.d("Opened external URL via %s", attempt.kind)
+            ExternalLaunchResult.STARTED
+        } catch (e: ActivityNotFoundException) {
+            Timber.w("No activity for external URL via %s", attempt.kind)
+            ExternalLaunchResult.NO_HANDLER
+        } catch (e: SecurityException) {
+            // Target exists but refuses this caller: same outcome as missing for us.
+            Timber.w(e, "Activity refused external URL via %s", attempt.kind)
+            ExternalLaunchResult.NO_HANDLER
+        } catch (e: Exception) {
+            Timber.e(e, "Error launching external URL via %s", attempt.kind)
+            ExternalLaunchResult.FAILED
+        }
     }
 }
 
-internal fun buildExternalIntent(url: String): Intent? {
-    return when {
-        url.startsWith("intent:", ignoreCase = true) -> {
-            Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+private fun ExternalLaunchAttempt.toIntent(): Intent = when (kind) {
+    ExternalLaunchAttempt.Kind.INTENT_URI ->
+        // A page may not start our own (non-exported) activities through intent://:
+        // keep only action/data/package/extras, force BROWSABLE, drop component + selector.
+        Intent.parseUri(uri, Intent.URI_INTENT_SCHEME).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            component = null
+            selector = null
         }
-        else -> Intent(Intent.ACTION_VIEW, Uri.parse(url))
+    else -> Intent(action, Uri.parse(uri)).apply {
+        if (browsable) addCategory(Intent.CATEGORY_BROWSABLE)
+        packageName?.let { setPackage(it) }
+        if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
+}
+
+/** Unwraps ContextThemeWrapper / dialog contexts to the hosting Activity. */
+internal fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current != null) {
+        if (current is Activity) return current
+        current = (current as? ContextWrapper)?.baseContext
+    }
+    return null
 }

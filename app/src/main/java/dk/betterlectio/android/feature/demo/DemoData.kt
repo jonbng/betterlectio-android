@@ -34,13 +34,12 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 
 object DemoData {
-    val schools = listOf(
-        School.Demo,
-        School(1, "Demo Gymnasium Nord"),
-        School(94, "Sorø Akademis Skole"),
-        School(256, "Gammel Hellerup Gymnasium"),
-        School(517, "Nørre Gymnasium"),
-    )
+    /**
+     * Demo schools. Every entry is flagged [School.isDemo] with a non-positive id, so it
+     * opens the sandbox and can never start a real MitID login. Never put real Lectio
+     * school ids here, and never show this as a stand-in for the real school list.
+     */
+    val schools: List<School> = listOf(School.Demo)
 
     // A full, realistic gymnasium week (4 modules a day) so the demo looks like a
     // real school week for App Review and marketing screenshots.

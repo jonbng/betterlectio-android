@@ -686,4 +686,8 @@
     <string name="questionnaires_webview_subtitle">Lectio · dit svar sendes af Lectio</string>
     <string name="questionnaires_logout_blocked">Log ud virker ikke her. Brug Log ud under Mere.</string>
     <string name="questionnaires_session_retry">Lectio bad om login. Prøv at åbne spørgeskemaet igen.</string>
+    <string name="login_mitid_return_hint">Når du har godkendt i MitID, så kom tilbage til BetterLectio.</string>
+    <string name="login_schools_offline_hint">Vi skal bruge internet for at hente skolerne. Du kan godt prøve demoen imens.</string>
+    <string name="login_schools_error_title">Kunne ikke hente skolerne</string>
+    <string name="login_schools_error_hint">Prøv igen om lidt. Du kan godt prøve demoen imens.</string>
 </resources>
