@@ -60,6 +60,37 @@ class SetCookieParserTest {
     }
 
     @Test
+    fun non_empty_primary_with_skewed_past_expires_is_stored_not_deleted() {
+        // Device clock 30 days ahead of a server that issued a 7-day key.
+        val batch = SetCookieParser.parseBatch(
+            listOf(
+                "autologinkeyV2=NEW; expires=Wed, 25-Nov-2026 12:00:00 GMT; path=/",
+                "ASP.NET_SessionId=S; expires=Wed, 25-Nov-2026 12:00:00 GMT; path=/",
+                "other=1; expires=Wed, 25-Nov-2026 12:00:00 GMT; path=/",
+            ),
+            host,
+            now,
+        )
+        assertEquals(listOf("autologinkeyV2", "ASP.NET_SessionId"), batch.cookies.map { it.name })
+        assertEquals("NEW", batch.cookies.first().value)
+        assertEquals("non-primaries keep the plain rule", listOf("other"), batch.deletions)
+    }
+
+    @Test
+    fun non_empty_primary_delete_sentinels_are_still_deletions() {
+        val batch = SetCookieParser.parseBatch(
+            listOf(
+                "autologinkeyV2=X; expires=Mon, 01-Jan-1900 00:00:00 GMT; path=/",
+                "ASP.NET_SessionId=Y; Max-Age=0; path=/",
+            ),
+            host,
+            now,
+        )
+        assertTrue(batch.cookies.isEmpty())
+        assertEquals(listOf("autologinkeyV2", "ASP.NET_SessionId"), batch.deletions)
+    }
+
+    @Test
     fun raw_parse_still_reports_expired_cookies_so_revocation_stays_visible() {
         val parsed = SetCookieParser.parse(
             listOf("autologinkeyV2=; expires=Mon, 01-Jan-1900 00:00:00 GMT; path=/"),

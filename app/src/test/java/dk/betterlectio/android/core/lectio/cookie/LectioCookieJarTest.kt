@@ -98,6 +98,39 @@ class LectioCookieJarTest {
     }
 
     @Test
+    fun rotated_autologin_key_is_stored_even_when_the_device_clock_is_far_ahead() {
+        // Server time 2026-11-18, key lifetime 7 days, phone clock 30 days ahead.
+        val result = LectioCookieJar.merge(
+            base,
+            listOf(
+                "autologinkeyV2=NEW_AUTO; expires=Wed, 25-Nov-2026 12:00:00 GMT; path=/; secure; HttpOnly",
+                "ASP.NET_SessionId=NEW_SESSION; expires=Wed, 25-Nov-2026 12:00:00 GMT; path=/",
+            ),
+            responseHost = "www.lectio.dk",
+            now = now,
+        )
+        assertTrue("a freshly issued primary is not a deletion", result.deletions.isEmpty())
+        assertEquals("NEW_AUTO", result.updated?.autologinkey)
+        assertEquals("NEW_SESSION", result.updated?.sessionId)
+    }
+
+    @Test
+    fun delete_sentinels_on_a_non_empty_autologin_still_keep_the_stored_key() {
+        val sentinels = listOf(
+            "autologinkeyV2=X; expires=Mon, 01-Jan-1900 00:00:00 GMT; path=/",
+            "autologinkeyV2=X; Expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/",
+            "autologinkeyV2=X; Max-Age=0; path=/",
+            "autologinkeyV2=X; max-age=-1; expires=Fri, 01-Jan-2100 00:00:00 GMT; path=/",
+            "autologinkeyV2=X; expires=Mon, 01-Dec-2025 00:00:00 GMT; path=/", // > 1 year back
+        )
+        for (header in sentinels) {
+            val result = LectioCookieJar.merge(base, listOf(header), "www.lectio.dk", now)
+            assertEquals(header, listOf("autologinkeyV2"), result.deletions)
+            assertNull(header, result.updated)
+        }
+    }
+
+    @Test
     fun expired_new_non_primary_cookie_is_not_added() {
         val result = LectioCookieJar.merge(
             base,

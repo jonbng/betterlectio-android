@@ -1,5 +1,7 @@
 package dk.betterlectio.android.core.lectio.cookie
 
+import dk.betterlectio.android.core.lectio.model.LectioCredentials.Companion.PRIMARY_COOKIE_NAMES
+import java.time.Duration
 import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -22,7 +24,11 @@ object SetCookieParser {
         val path: String? = null,
         /** True when the header had no Domain attribute (the cookie belongs to exactly that host). */
         val hostOnly: Boolean = false,
-        /** `Max-Age <= 0` or an `Expires` in the past: the server is deleting this cookie. */
+        /**
+         * The server is deleting this cookie: `Max-Age <= 0` or an `Expires` in the past. For a
+         * non-empty primary (autologinkeyV2 / ASP.NET_SessionId) only `Max-Age <= 0` or an
+         * unmistakable delete sentinel counts, see [isExpired].
+         */
         val expired: Boolean = false,
     )
 
@@ -79,7 +85,7 @@ object SetCookieParser {
                 domain = domainAttr ?: responseHost,
                 path = pathAttr,
                 hostOnly = domainAttr == null,
-                expired = isExpired(attributes, now),
+                expired = isExpired(attributes, now, strictDeleteOnly = value.isNotEmpty() && name in PRIMARY_COOKIE_NAMES),
             )
         }
     }
@@ -141,16 +147,40 @@ object SetCookieParser {
     private fun domainLabels(domain: String?): Int =
         domain?.trim('.')?.split('.')?.count { it.isNotEmpty() } ?: 0
 
-    /** RFC 6265 §5.3: Max-Age wins over Expires; unparseable values are ignored. */
-    private fun isExpired(attributes: List<Pair<String, String>>, now: Instant): Boolean {
+    /**
+     * RFC 6265 §5.3: Max-Age wins over Expires; unparseable values are ignored.
+     *
+     * [strictDeleteOnly] is set for a non-empty primary. `Expires` is absolute server time but
+     * is judged against the device clock, and a phone set ahead by more than the key's lifetime
+     * (about 7 days, sliding) would see a freshly rotated `autologinkeyV2` as already expired.
+     * Dropping it keeps the consumed key, and presenting that trips Lectio's reuse detector.
+     * So for these only `Max-Age <= 0` (relative, clock-independent) or an `Expires` that is
+     * clearly a delete sentinel (see [isDeleteSentinel]) counts as a deletion.
+     */
+    private fun isExpired(
+        attributes: List<Pair<String, String>>,
+        now: Instant,
+        strictDeleteOnly: Boolean = false,
+    ): Boolean {
         val maxAge = attributes.lastOrNull { it.first == "max-age" }?.second
         val maxAgeSeconds = maxAge?.takeIf { it.matches(Regex("-?\\d+")) }
             ?.let { it.toLongOrNull() ?: if (it.startsWith("-")) Long.MIN_VALUE else Long.MAX_VALUE }
         if (maxAgeSeconds != null) return maxAgeSeconds <= 0
         val expires = attributes.lastOrNull { it.first == "expires" }?.second ?: return false
         val at = parseCookieDate(expires) ?: return false
+        if (strictDeleteOnly) return isDeleteSentinel(at, now)
         return !at.isAfter(now)
     }
+
+    /**
+     * An `Expires` no plausible clock skew explains: before 2000 (ASP.NET's 1900 / the 1970
+     * epoch) or more than a year before the device's now.
+     */
+    private fun isDeleteSentinel(at: Instant, now: Instant): Boolean =
+        at.isBefore(DELETE_SENTINEL_CUTOFF) || at.isBefore(now.minus(MAX_CLOCK_SKEW))
+
+    private val DELETE_SENTINEL_CUTOFF: Instant = Instant.parse("2000-01-01T00:00:00Z")
+    private val MAX_CLOCK_SKEW: Duration = Duration.ofDays(365)
 
     /**
      * Cookie dates after the weekday is dropped. Like browsers (RFC 6265 §5.1.1) the weekday is

@@ -13,7 +13,9 @@ import java.time.Instant
  * - Only merge cookies for lectio.dk domains
  * - Empty primary cookie values are IGNORED (token-replay / stale concurrent races)
  * - Empty non-primary values delete the key
- * - Cookies the server expires (Max-Age<=0 / past Expires) are never stored
+ * - Cookies the server expires (Max-Age<=0 / past Expires) are never stored. A non-empty
+ *   primary only counts as expired on Max-Age<=0 or a delete-sentinel Expires: a phone clock
+ *   set ahead must never make us drop a freshly rotated autologinkeyV2 and keep the consumed one
  * - When a name repeats in one response, the most specific host/path wins
  */
 object LectioCookieJar {
