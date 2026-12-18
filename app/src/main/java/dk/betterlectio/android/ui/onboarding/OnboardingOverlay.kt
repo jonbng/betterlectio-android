@@ -74,7 +74,12 @@ import dk.betterlectio.android.feature.supabase.SupabaseSubjectService
 import kotlinx.coroutines.delay
 
 private const val STEP_COUNT = 3
-private const val SOFT_SKIP_DELAY_MS = 10_000L
+
+/**
+ * The shake practice step offers "Fortsæt uden at øve" after this delay. Kept short:
+ * tablets, phones in a stand and accessibility users can't (or shouldn't) shake.
+ */
+internal const val SOFT_SKIP_DELAY_MS = 3_000L
 private const val SHAKE_SUPPRESS_SOURCE = "onboarding"
 
 private enum class PracticePhase {
