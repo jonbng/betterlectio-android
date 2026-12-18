@@ -30,6 +30,17 @@ sealed class LectioError : Exception() {
         override val message: String = "Missing cookies"
     }
 
+    /**
+     * The app is in the background and the ASP.NET session has probably idled out, so this
+     * request would make Lectio rotate the autologin key while nobody is looking. Nothing was
+     * sent. Callers treat it like being offline: keep cached data, stay quiet, try again when
+     * the student opens the app.
+     */
+    data object BackgroundDeferred : LectioError() {
+        private fun readResolve(): Any = BackgroundDeferred
+        override val message: String = "Deferred until the app is in the foreground"
+    }
+
     data object RobotDetection : LectioError() {
         private fun readResolve(): Any = RobotDetection
         override val message: String = "Robot detection"
@@ -67,7 +78,7 @@ sealed class LectioError : Exception() {
     ) : LectioError()
 
     fun toAppError(): AppError = when (this) {
-        Offline -> AppError.Offline
+        Offline, BackgroundDeferred -> AppError.Offline
         SessionExpired, InvalidCredentials, MissingCookies -> AppError.SessionExpired
         RobotDetection -> AppError.RobotDetection
         is Http -> AppError.Network(message = message)

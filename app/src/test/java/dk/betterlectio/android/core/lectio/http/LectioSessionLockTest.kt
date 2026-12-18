@@ -20,10 +20,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.Dns
 import okhttp3.OkHttpClient
-import okhttp3.mockwebserver.Dispatcher
-import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,79 +30,10 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import java.net.InetAddress
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
-/**
- * Simulated Lectio session semantics (reconstructed from all clients' code and comments):
- * - a request with a live `ASP.NET_SessionId` is served without touching the autologin key;
- * - a request with a dead/missing session but the *current* `autologinkeyV2` opens a new
- *   session and rotates the key (Set-Cookie for both), single use;
- * - presenting an already-consumed key trips the reuse detector: Lectio clears the key
- *   (`autologinkeyV2=`), revokes the whole login (the new key too) and redirects to UniLogin.
- */
+/** Session lock behaviour against the simulated Lectio in [FakeLectio]. */
 class LectioSessionLockTest {
-
-    private class FakeLectio : Dispatcher() {
-        @Volatile var liveSession: String? = null
-        @Volatile var currentKey: String? = "K0"
-        val consumedKeys = CopyOnWriteArrayList<String>()
-        @Volatile var revoked = false
-        val rotations = AtomicInteger(0)
-        val inFlight = AtomicInteger(0)
-        @Volatile var maxInFlight = 0
-        @Volatile var autologinDelayMs = 0L
-        val presentedKeys = CopyOnWriteArrayList<String>()
-
-        override fun dispatch(request: RecordedRequest): MockResponse {
-            val now = inFlight.incrementAndGet()
-            synchronized(this) { if (now > maxInFlight) maxInFlight = now }
-            try {
-                val cookies = parseCookies(request.getHeader("Cookie"))
-                val session = cookies["ASP.NET_SessionId"]
-                val key = cookies["autologinkeyV2"]
-                key?.let { presentedKeys += it }
-                if (!revoked && session != null && session == liveSession) {
-                    return MockResponse().setResponseCode(200).setBody(PAGE)
-                }
-                // Session missing/dead → autologin.
-                if (key == null) return toUniLogin()
-                synchronized(this) {
-                    if (revoked || key in consumedKeys || key != currentKey) {
-                        // Reuse detector: kill the whole login.
-                        revoked = true
-                        currentKey = null
-                        liveSession = null
-                        return toUniLogin().addHeader("Set-Cookie", "autologinkeyV2=; path=/; secure; HttpOnly")
-                    }
-                    consumedKeys += key
-                    val n = rotations.incrementAndGet()
-                    currentKey = "K$n"
-                    liveSession = "S$n"
-                }
-                if (autologinDelayMs > 0) Thread.sleep(autologinDelayMs)
-                return MockResponse().setResponseCode(200).setBody(PAGE)
-                    .addHeader("Set-Cookie", "ASP.NET_SessionId=$liveSession; path=/; secure; HttpOnly")
-                    .addHeader("Set-Cookie", "autologinkeyV2=$currentKey; path=/; expires=Wed, 01 Jan 2031 00:00:00 GMT; secure; HttpOnly")
-            } finally {
-                inFlight.decrementAndGet()
-            }
-        }
-
-        private fun toUniLogin() = MockResponse().setResponseCode(302)
-            .addHeader("Location", "https://broker.unilogin.dk/auth/realms/broker/protocol/openid-connect/auth")
-
-        private fun parseCookies(header: String?): Map<String, String> =
-            header.orEmpty().split(';').mapNotNull {
-                val eq = it.indexOf('=')
-                if (eq <= 0) null else it.substring(0, eq).trim() to it.substring(eq + 1).trim()
-            }.toMap()
-
-        companion object {
-            const val PAGE = "<html><body>skema</body></html>"
-        }
-    }
 
     private lateinit var server: MockWebServer
     private lateinit var lectio: FakeLectio
@@ -231,7 +159,7 @@ class LectioSessionLockTest {
             // expected
         }
         val signal = withTimeout(2_000) { expired.await() }
-        assertTrue(signal.detectionSource.endsWith("_recovery_failed"))
+        assertEquals("http_redirect_unilogin_broker", signal.detectionSource)
         val diagnostics = signal.diagnostics!!
         assertTrue(diagnostics.autologinRevoked)
         assertTrue(diagnostics.sessionLikelyStale)

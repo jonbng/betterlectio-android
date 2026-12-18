@@ -6,12 +6,17 @@ import dk.betterlectio.android.core.lectio.model.LectioError
 import dk.betterlectio.android.core.lectio.model.LectioRequest
 import dk.betterlectio.android.core.lectio.session.InMemoryCredentialStore
 import dk.betterlectio.android.core.lectio.session.SessionEvents
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -53,38 +58,17 @@ class LectioHttpEngineTest {
     }
 
     @Test
-    fun unilogin_location_recovers_once_without_short_session_cookie() = runBlocking {
+    fun unilogin_location_on_a_canonical_page_expires_without_a_recovery_resend() = runBlocking {
+        // The "retry without ASP.NET_SessionId" recovery is gone: it presented the same key
+        // again and almost never saved a session (iOS: 1 of 3,169 in 30 days).
         server.enqueue(
             MockResponse()
                 .setResponseCode(302)
                 .addHeader("Location", "https://broker.unilogin.dk/auth/realms/broker"),
         )
-        server.enqueue(MockResponse().setResponseCode(200).setBody("recovered"))
-
-        val url = server.url("/page")
+        server.enqueue(MockResponse().setResponseCode(200).setBody("would have recovered"))
         store.saveCredentials(creds, "s1")
-        val result = engine.execute(
-            LectioRequest(url = url, priority = FetchPriority.Important, studentId = "s1"),
-            creds,
-        )
-        assertTrue(result.response.body.contains("recovered"))
-        assertEquals(2, server.requestCount)
-        server.takeRequest()
-        val recoveryCookie = server.takeRequest().getHeader("Cookie").orEmpty()
-        assertTrue(recoveryCookie.contains("autologinkeyV2=AUTO"))
-        assertTrue(!recoveryCookie.contains("ASP.NET_SessionId"))
-    }
-
-    @Test
-    fun failed_unilogin_recovery_expires_session_after_one_retry() = runBlocking {
-        repeat(2) {
-            server.enqueue(
-                MockResponse()
-                    .setResponseCode(302)
-                    .addHeader("Location", "https://broker.unilogin.dk/auth/realms/broker"),
-            )
-        }
-        store.saveCredentials(creds, "s1")
+        val expired = async(start = CoroutineStart.UNDISPATCHED) { events.sessionExpired.first() }
         try {
             engine.execute(
                 LectioRequest(url = server.url("/page"), priority = FetchPriority.Important, studentId = "s1"),
@@ -94,7 +78,10 @@ class LectioHttpEngineTest {
         } catch (_: LectioError.SessionExpired) {
             // expected
         }
-        assertEquals(2, server.requestCount)
+        assertEquals(1, server.requestCount)
+        val signal = withTimeout(2_000) { expired.await() }
+        assertEquals("http_redirect_unilogin_broker", signal.detectionSource)
+        assertNotNull(signal.diagnostics)
     }
 
     @Test
@@ -107,6 +94,8 @@ class LectioHttpEngineTest {
                     .addHeader("Location", server.url("/loop").toString()),
             )
         }
+        // Inside the session lock a studentId request only ever uses the stored jar.
+        store.saveCredentials(creds, "s1")
         try {
             engine.execute(
                 LectioRequest(
@@ -180,6 +169,21 @@ class LectioHttpEngineTest {
         assertEquals(200, result.response.statusCode)
         assertTrue(result.response.body.contains("hello lectio"))
         assertEquals(creds.autologinkey, result.credentials.autologinkey)
+    }
+
+    @Test
+    fun student_request_without_stored_credentials_is_never_sent() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
+        try {
+            engine.execute(
+                LectioRequest(url = server.url("/ok"), priority = FetchPriority.Important, studentId = "s1"),
+                creds, // the caller's snapshot is not a fallback
+            )
+            org.junit.Assert.fail("expected LectioError.MissingCookies")
+        } catch (_: LectioError.MissingCookies) {
+            // expected
+        }
+        assertEquals(0, server.requestCount)
     }
 
     @Test

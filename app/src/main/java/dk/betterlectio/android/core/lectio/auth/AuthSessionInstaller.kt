@@ -14,6 +14,7 @@ import dk.betterlectio.android.core.lectio.session.CredentialStore
 import dk.betterlectio.android.core.lectio.session.LastSchoolReason
 import dk.betterlectio.android.core.lectio.session.LastSchoolStore
 import dk.betterlectio.android.core.lectio.session.SessionController
+import dk.betterlectio.android.core.lectio.session.SessionEvents
 import dk.betterlectio.android.core.lectio.session.SessionExternalWiper
 import dk.betterlectio.android.core.model.School
 import dk.betterlectio.android.core.model.Student
@@ -30,6 +31,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import timber.log.Timber
 import javax.inject.Inject
@@ -54,8 +56,10 @@ class AuthSessionInstaller @Inject constructor(
     private val messagePrefetcher: MessageListPrefetcher,
     private val avatarRepository: AvatarRepository,
     private val referralCoordinator: ReferralCoordinator,
+    private val sessionEvents: SessionEvents,
 ) {
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val finalizer = LoginSessionFinalizer(engine, credentialStore, sessionController, webViewCookieExtractor)
 
     /**
      * Use after WebView finished forside/unilogin callback — reads cookies from CookieManager.
@@ -254,7 +258,6 @@ class AuthSessionInstaller @Inject constructor(
                 dk.betterlectio.android.core.result.AppError.Unauthorized,
             )
         }
-        val forsideUrl = LectioUrls.forsideUrl(school.id)
         val student = Student(
             studentId = personId,
             gymId = school.id,
@@ -265,20 +268,7 @@ class AuthSessionInstaller @Inject constructor(
             isDemo = false,
         )
 
-        // Persist under real student id, then one more request so rotations bind to that id.
-        credentialStore.saveCredentials(credentials, personId)
-        val confirm = engine.execute(
-            LectioRequest(
-                url = forsideUrl,
-                method = "GET",
-                priority = FetchPriority.Important,
-                studentId = personId,
-            ),
-            credentials,
-        )
-        val finalCreds = confirm.credentials
-        credentialStore.saveCredentials(finalCreds, personId)
-        sessionController.installSession(student, finalCreds)
+        val finalCreds = finalizer.finalize(student, credentials)
 
         if (!BuildConfig.ADMIN_BUILD) {
             AppAnalytics.identify(student)
@@ -381,19 +371,15 @@ class AuthSessionInstaller @Inject constructor(
 
     /**
      * Unexpected Lectio session death (extension parity: `lectio session lost`).
-     * No-op if already signed out so cold-start + HTTP expiry do not double-fire.
+     * Reported through [SessionEvents] like every other death: [SessionController] wipes,
+     * completes the diagnostics and captures `auth_session_lost` once. If the engine already
+     * reported this death (with its request diagnostics), that signal is handled first and
+     * this one finds the session already cleared.
      */
     private fun forceLogoutSessionLost(detectionSource: String) {
         val student = sessionController.currentStudent ?: return
         if (student.isDemo) return
-        lastSchoolStore.remember(student, LastSchoolReason.SESSION_EXPIRED)
-        AppAnalytics.captureSessionLost(student, detectionSource)
-        AppAnalytics.reset()
-        sessionController.clearSession()
-        bgScope.launch {
-            runCatching { sessionExternalWiper.wipeExternalAuthState() }
-                .onFailure { Timber.w(it, "External wipe after session lost failed") }
-        }
+        sessionEvents.emitSessionExpired(detectionSource)
     }
 
     /**
@@ -493,6 +479,43 @@ class AuthSessionInstaller @Inject constructor(
      * @deprecated Prefer [onColdStart] which validates first. Kept for call-site clarity.
      */
     fun ensureSupabaseSession(student: Student): Job = onColdStart(student)
+}
+
+/**
+ * The session half of a finished login: confirm the cookies under the real student id (so
+ * rotations bind to it), persist, install, then drop the WebView's copy of the key.
+ *
+ * The WebView jar still holds the login-time `autologinkeyV2` + session id. Lectio rotates the
+ * key on our first stale request, so that copy is stale from then on; anything that later
+ * presents it (a WebView page, a future extraction) trips Lectio's reuse detector.
+ */
+internal class LoginSessionFinalizer(
+    private val engine: LectioHttpEngine,
+    private val credentialStore: CredentialStore,
+    private val sessionController: SessionController,
+    private val webViewCookies: WebViewCookieExtractor,
+    private val forsideUrl: (Int) -> HttpUrl = LectioUrls::forsideUrl,
+) {
+    suspend fun finalize(student: Student, credentials: LectioCredentials): LectioCredentials {
+        val personId = student.studentId
+        // Persist under real student id, then one more request so rotations bind to that id.
+        credentialStore.saveCredentials(credentials, personId)
+        val confirm = engine.execute(
+            LectioRequest(
+                url = forsideUrl(student.gymId),
+                method = "GET",
+                priority = FetchPriority.Important,
+                studentId = personId,
+            ),
+            credentials,
+        )
+        val finalCreds = confirm.credentials
+        credentialStore.saveCredentials(finalCreds, personId)
+        sessionController.installSession(student, finalCreds)
+        runCatching { webViewCookies.clearLectioCookies() }
+            .onFailure { Timber.w(it, "Could not clear the WebView cookie jar after login") }
+        return finalCreds
+    }
 }
 
 /**

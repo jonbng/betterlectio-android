@@ -153,6 +153,7 @@ object AppAnalytics {
         student: Student,
         detectionSource: String,
         diagnostics: SessionEvents.SessionDiagnostics? = null,
+        extra: Map<String, Any> = emptyMap(),
     ) {
         if (BuildConfig.ADMIN_BUILD || student.isDemo) return
         val properties = mutableMapOf<String, Any>(
@@ -173,6 +174,7 @@ object AppAnalytics {
             properties["session_likely_stale"] = d.sessionLikelyStale
             properties["autologin_revoked"] = d.autologinRevoked
         }
+        properties.putAll(extra)
         PostHog.capture(
             event = Event.AUTH_SESSION_LOST,
             properties = properties,

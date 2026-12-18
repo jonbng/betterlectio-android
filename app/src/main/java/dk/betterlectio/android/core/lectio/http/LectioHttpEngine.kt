@@ -9,10 +9,16 @@ import dk.betterlectio.android.core.lectio.model.LectioError
 import dk.betterlectio.android.core.lectio.model.LectioRequest
 import dk.betterlectio.android.core.lectio.model.LectioResponse
 import dk.betterlectio.android.core.lectio.scrape.LectioHtml
+import dk.betterlectio.android.core.analytics.SessionTelemetry
+import dk.betterlectio.android.core.lectio.scrape.LectioUrls
+import dk.betterlectio.android.core.lectio.session.AppForegroundState
+import dk.betterlectio.android.core.lectio.session.BackgroundSessionPolicy
+import dk.betterlectio.android.core.lectio.session.BackgroundSessionPolicy.Decision
 import dk.betterlectio.android.core.lectio.session.CredentialStore
 import dk.betterlectio.android.core.lectio.session.InMemorySessionActivityStore
 import dk.betterlectio.android.core.lectio.session.SessionActivityStore
 import dk.betterlectio.android.core.lectio.session.SessionEvents
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -45,20 +51,33 @@ import kotlin.random.Random
  * `autologinkeyV2=` (empty) and revokes the login everywhere: the user has to redo MitID.
  *
  * So: [PriorityRequestLimiter] is a global session lock (exactly one Lectio request in flight),
- * every attempt re-reads the credential store inside the lock, every hop's `Set-Cookie` is
+ * every attempt re-reads the credential store inside the lock (and is not sent at all when the
+ * store is empty or the session changed while it waited), every hop's `Set-Cookie` is
  * persisted synchronously before the lock is released, and the attempt itself is
  * [NonCancellable] so a cancelled caller cannot abandon a response that carries a rotation.
  * The only other Lectio traffic (Coil images, [LectioAuthInterceptor]) never carries the
  * autologin key.
+ *
+ * ## Background gate
+ * A rotation is the one moment a session can be lost, so it should happen while the student is
+ * looking at the app. In the background ([AppForegroundState]) a request on a stale session is
+ * deferred ([LectioError.BackgroundDeferred], nothing sent), except for one keep-alive about
+ * every 5 days ([BackgroundSessionPolicy]) that keeps the key from hitting Lectio's ~7-day
+ * expiry. Every likely-rotating request leaves a durable in-flight marker until its answer is
+ * stored; a marker found later means the process died mid-rotation.
+ *
+ * ## Death verdicts
+ * Only a canonical page of the student's own school ([LectioUrlKind]) may declare the session
+ * dead. A login page, broker bounce or 401/403 elsewhere triggers one canonical probe; if the
+ * probe is fine, only the original request fails.
  *
  * ## Write safety (never double-send)
  * Only [LectioRequest.idempotent] requests (GET/HEAD, plus navigation postbacks that opt in)
  * are re-sent after a timeout, dropped connection, robot page or 5xx. For a write (POST that
  * sends a message, saves a reason, …) any of those means Lectio may already have applied it,
  * so the engine throws [LectioError.WriteOutcomeUnknown] instead and the UI verifies before
- * offering a retry. The one exception is a POST that Lectio demonstrably *rejected* for auth
- * reasons on its first hop (302 to login/UniLogin, 401/403): the handler never ran, so the
- * session-recovery attempt may re-send it.
+ * offering a retry. A POST that Lectio demonstrably *rejected* for auth reasons on its first
+ * hop (302 to login/UniLogin, 401/403) is reported as a session anomaly and never re-sent.
  *
  * iOS parity: LectioHTTPClient.performRequest / performSingleAttempt
  */
@@ -74,6 +93,10 @@ class LectioHttpEngine @Inject constructor(
     private val sessionEvents: SessionEvents,
     private val limiter: PriorityRequestLimiter,
     private val activityStore: SessionActivityStore = InMemorySessionActivityStore(),
+    /** Unregistered (plain JVM tests) it reports foreground, i.e. the historic behaviour. */
+    private val foregroundState: AppForegroundState =
+        AppForegroundState(elapsedRealtime = { System.nanoTime() / 1_000_000 }),
+    private val telemetry: SessionTelemetry = SessionTelemetry(),
 ) {
     private val maxRedirects = 5
     private val maxAttempts = 3
@@ -87,13 +110,20 @@ class LectioHttpEngine @Inject constructor(
         // when studentId is already known).
         var currentCredentials = initialCredentials
         var lastError: LectioError = LectioError.Unknown("No response")
-        var recoveryTrigger: String? = null
-        var recoveryStartedAt = 0L
-        val signals = AttemptSignals()
+        // Work queued before a logout, an expiry or a new login must never be sent: it would
+        // present a dead key, or write the old session's cookies over the new login's.
+        val generationAtStart = sessionEvents.sessionGeneration
+        val signals = AttemptSignals(generationAtStart)
         val studentIdForActivity = request.studentId
         val lastVerifiedAtStart = studentIdForActivity?.let { activityStore.lastVerifiedAtMs(it) }
         val staleAtStart = studentIdForActivity != null &&
             SessionActivityStore.isLikelyStale(lastVerifiedAtStart)
+
+        // Background gate, first pass: fail fast without queueing behind other requests.
+        if (studentIdForActivity != null && decideBackground(studentIdForActivity) == Decision.Defer) {
+            telemetry.gate(SessionTelemetry.GateDecision.DEFERRED, SessionTelemetry.GateOutcome.OK)
+            throw LectioError.BackgroundDeferred
+        }
 
         var attemptIndex = 0
         while (attemptIndex < maxAttempts) {
@@ -101,31 +131,58 @@ class LectioHttpEngine @Inject constructor(
             attemptIndex++
             try {
                 return@withContext limiter.withPermit(request.priority) {
-                    // Re-read store so concurrent rotations are visible (iOS keychain re-read).
-                    val fresh = request.studentId
-                        ?.let { credentialStore.loadCredentials(it) }
-                        ?: currentCredentials
+                    val admission = studentIdForActivity?.let { admit(it, generationAtStart) }
+                    // Inside the lock the store is the only truth: no fallback to the caller's
+                    // snapshot, which may hold a key that an earlier request already rotated.
+                    val fresh = if (studentIdForActivity != null) {
+                        credentialStore.loadCredentials(studentIdForActivity)
+                            ?.takeIf { it.autologinkey.isNotEmpty() }
+                            ?: throw LectioError.MissingCookies
+                    } else {
+                        currentCredentials
+                    }
                     // A stale session means this request will make Lectio rotate the
                     // autologin key. Never abandon it half-way: the rotated cookies must be
                     // merged and persisted even if the caller has gone away.
-                    val outcome = withContext(NonCancellable) {
-                        performSingleAttempt(request, fresh, signals)
+                    val outcome = try {
+                        withContext(NonCancellable) {
+                            try {
+                                admission?.takeIf { it.likelyRotating }?.let {
+                                    activityStore.markRotationInFlight(
+                                        studentIdForActivity,
+                                        System.currentTimeMillis(),
+                                        budgetRotation = it.decision == Decision.AllowBudgetRotation,
+                                    )
+                                }
+                                performSingleAttempt(request, fresh, signals)
+                            } finally {
+                                // Reached only after every hop was merged and persisted. A
+                                // process killed in between leaves the marker behind.
+                                if (admission?.likelyRotating == true) {
+                                    activityStore.clearRotationInFlight(studentIdForActivity)
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        admission?.report(SessionTelemetry.GateOutcome.FAILED)
+                        throw e
                     }
                     when (outcome) {
                         is SingleAttemptOutcome.Success -> {
                             currentCredentials = outcome.credentials
-                            studentIdForActivity?.let { activityStore.markVerified(it) }
-                            recoveryTrigger?.let { trigger ->
-                                sessionEvents.emitSessionRecovery(
-                                    trigger,
-                                    "success",
-                                    (System.nanoTime() - recoveryStartedAt) / 1_000_000,
-                                )
+                            studentIdForActivity?.let {
+                                activityStore.markVerified(it)
+                                // The interrupted rotation (if any) did not cost the session.
+                                if (activityStore.rotationInterruptedPending(it)) {
+                                    activityStore.setRotationInterruptedPending(it, false)
+                                }
                             }
+                            admission?.report(SessionTelemetry.GateOutcome.OK)
                             LectioEngineResult(outcome.response, outcome.credentials)
                         }
                         is SingleAttemptOutcome.Failure -> {
                             currentCredentials = outcome.credentials
+                            admission?.report(SessionTelemetry.GateOutcome.FAILED)
                             throw AttemptFailure(
                                 outcome.error,
                                 outcome.detectionSource,
@@ -144,35 +201,25 @@ class LectioHttpEngine @Inject constructor(
                         cause = failure.error,
                     )
                 }
-                val canRecover = request.studentId != null &&
+                val sessionAnomaly = request.studentId != null &&
                     (failure.error is LectioError.InvalidCredentials || failure.error is LectioError.SessionExpired)
-                // Lectio answered `autologinkeyV2=` (empty): its reuse detector has revoked the
-                // key. Presenting it again cannot help, so skip the recovery attempt.
-                if (canRecover && recoveryTrigger == null && !signals.autologinRevoked) {
+                if (sessionAnomaly) {
+                    val studentId = request.studentId!!
                     val trigger = failure.detectionSource ?: "http_invalid_credentials"
-                    recoveryTrigger = trigger
-                    recoveryStartedAt = System.nanoTime()
-                    currentCredentials = currentCredentials.clearingSessionId()
-                    credentialStore.updateCredentials(currentCredentials, request.studentId!!)
-                    Timber.i("Auth recovery: retrying without ASP.NET_SessionId (%s)", trigger)
-                    // Recovery is one additional bounded attempt, independent of the normal
-                    // transient retry budget. This also covers an anomaly on the final attempt.
-                    attemptIndex--
-                    continue
-                }
-                if (canRecover) {
-                    val trigger = recoveryTrigger ?: (failure.detectionSource ?: "http_invalid_credentials")
-                    val recovery = recoveryTrigger?.let {
-                        SessionEvents.SessionRecovery(
-                            trigger = it,
-                            outcome = "failure",
-                            durationMs = (System.nanoTime() - recoveryStartedAt) / 1_000_000,
-                        )
+                    val ownGymId = ownGymId(studentId)
+                    // A login page, a broker bounce or a 401/403 on a document, an image or
+                    // another school's page says nothing about our session. Only a canonical
+                    // page of the student's own school may decide that the login is dead.
+                    // `autologinkeyV2=` (empty) is Lectio's own verdict wherever it comes from.
+                    if (!signals.autologinRevoked && !LectioUrlKind.isCanonical(request.url, ownGymId)) {
+                        throw confirmWithCanonicalProbe(request, ownGymId!!, studentId, trigger)
                     }
+                    // Canonical anomaly: the session is gone. There is no "retry without
+                    // ASP.NET_SessionId" recovery any more: it presents the same key again,
+                    // and iOS saw 1 success in 3,169 attempts over 30 days (Dec 2026).
                     sessionEvents.emitSessionExpired(
-                        "${trigger}_recovery_failed",
-                        recovery,
-                        diagnostics(request.studentId!!, lastVerifiedAtStart, staleAtStart, signals),
+                        detectionSource = trigger,
+                        diagnostics = diagnostics(studentId, lastVerifiedAtStart, staleAtStart, signals),
                     )
                     throw LectioError.SessionExpired
                 }
@@ -249,6 +296,134 @@ class LectioHttpEngine @Inject constructor(
         throw lastError
     }
 
+    private fun decideBackground(studentId: String): Decision = BackgroundSessionPolicy.decide(
+        isForeground = foregroundState.isForeground,
+        lastVerifiedAtMs = activityStore.lastVerifiedAtMs(studentId),
+        lastRotationAtMs = activityStore.lastAutologinRotationAtMs(studentId),
+        lastBudgetAttemptAtMs = activityStore.lastBudgetAttemptAtMs(studentId),
+        nowMs = System.currentTimeMillis(),
+    )
+
+    /** What [admit] decided for one attempt; reports `session_bg_gate` once. */
+    private inner class Admission(
+        val decision: Decision,
+        val background: Boolean,
+        val likelyRotating: Boolean,
+        val rotationInterrupted: Boolean,
+    ) {
+        private var reported = false
+
+        fun report(outcome: SessionTelemetry.GateOutcome) {
+            if (reported || !background) return
+            reported = true
+            val gateDecision = if (decision == Decision.AllowBudgetRotation) {
+                SessionTelemetry.GateDecision.BUDGET_ROTATION
+            } else {
+                SessionTelemetry.GateDecision.ALLOW_FRESH
+            }
+            telemetry.gate(gateDecision, outcome, rotationInterrupted)
+        }
+    }
+
+    /**
+     * Second pass of the gate, inside the session lock where nothing else of this process is
+     * talking to Lectio: generation, leftover rotation marker, background policy. Throws
+     * before anything is sent.
+     */
+    private fun admit(studentId: String, generationAtStart: Long): Admission {
+        if (sessionEvents.sessionGeneration != generationAtStart) {
+            Timber.w("Session changed while the request waited — not sending it")
+            throw LectioError.MissingCookies
+        }
+        val now = System.currentTimeMillis()
+        val leftover = SessionActivityStore.takeInterruptedRotation(activityStore, studentId, now)
+        if (leftover != null) {
+            Timber.w("A previous process died during a key rotation")
+            if (leftover.budgetRotation) {
+                telemetry.gate(
+                    SessionTelemetry.GateDecision.BUDGET_ROTATION,
+                    SessionTelemetry.GateOutcome.INTERRUPTED,
+                    rotationInterrupted = true,
+                )
+            }
+        }
+        val background = !foregroundState.isForeground
+        val decision = decideBackground(studentId)
+        if (decision == Decision.Defer) {
+            telemetry.gate(
+                SessionTelemetry.GateDecision.DEFERRED,
+                SessionTelemetry.GateOutcome.OK,
+                rotationInterrupted = leftover != null,
+            )
+            throw LectioError.BackgroundDeferred
+        }
+        if (decision == Decision.AllowBudgetRotation) {
+            // Durable before the request leaves: a process killed mid-request must not grant
+            // itself another keep-alive on its next run.
+            activityStore.markBudgetAttempt(studentId, now)
+            Timber.i("Background keep-alive: letting Lectio rotate the key")
+        }
+        return Admission(
+            decision = decision,
+            background = background,
+            likelyRotating = SessionActivityStore.isLikelyStale(activityStore.lastVerifiedAtMs(studentId), now),
+            rotationInterrupted = leftover != null,
+        )
+    }
+
+    /** The student's own school, when the stored profile belongs to [studentId]. */
+    private fun ownGymId(studentId: String): Int? = runCatching {
+        credentialStore.loadStudent()?.takeIf { it.studentId == studentId }?.gymId
+    }.getOrNull()
+
+    /**
+     * A non-canonical request hit a session anomaly ([trigger]). Ask the student's own
+     * SkemaNy.aspx (same gate, same lock) whether the session is really gone. If it is, the
+     * probe itself reports the death and its [LectioError.SessionExpired] is returned. If not,
+     * only this request fails.
+     */
+    private suspend fun confirmWithCanonicalProbe(
+        request: LectioRequest,
+        gymId: Int,
+        studentId: String,
+        trigger: String,
+    ): LectioError {
+        val probeUrl = if (isLectioHost(request.url.host)) {
+            request.url.newBuilder()
+                .encodedPath("/lectio/$gymId/SkemaNy.aspx")
+                .query(null)
+                .fragment(null)
+                .build()
+        } else {
+            LectioUrls.buildUrl(gymId, "SkemaNy.aspx")
+        }
+        Timber.w("Non-canonical %s on %s — probing the own school", trigger, request.url.encodedPath)
+        val probeCredentials = credentialStore.loadCredentials(studentId) ?: return LectioError.MissingCookies
+        return try {
+            execute(
+                LectioRequest(
+                    url = probeUrl,
+                    method = "GET",
+                    priority = FetchPriority.Important,
+                    studentId = studentId,
+                ),
+                probeCredentials,
+            )
+            nonDeathError(trigger)
+        } catch (e: LectioError.SessionExpired) {
+            e
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: LectioError) {
+            // Offline, deferred, robot …: no proof of death, so only this request fails.
+            nonDeathError(trigger)
+        }
+    }
+
+    private fun nonDeathError(trigger: String): LectioError =
+        trigger.removePrefix("http_status_").toIntOrNull()?.let { LectioError.Http(it) }
+            ?: LectioError.Parse("Lectio answered a non-canonical page with $trigger")
+
     private sealed class SingleAttemptOutcome {
         data class Success(
             val response: LectioResponse,
@@ -265,7 +440,7 @@ class LectioHttpEngine @Inject constructor(
     }
 
     /** Signals observed across all attempts of one [execute] call. */
-    private class AttemptSignals {
+    private class AttemptSignals(val generationAtStart: Long) {
         @Volatile var autologinRevoked: Boolean = false
     }
 
@@ -368,7 +543,7 @@ class LectioHttpEngine @Inject constructor(
                     in 200..299 -> {
                         val finalUrl = response.request.url
                         if (UniLoginDetector.isUniLoginBroker(finalUrl)) {
-                            Timber.w("Final URL UniLogin broker — recovery required")
+                            Timber.w("Final URL UniLogin broker — session anomaly")
                             return fail(LectioError.InvalidCredentials, "http_final_unilogin_broker")
                         }
                         val bytes = response.body?.bytes() ?: ByteArray(0)
@@ -402,12 +577,12 @@ class LectioHttpEngine @Inject constructor(
                             ?: return fail(LectioError.Unknown("Invalid redirect: $location"))
 
                         if (UniLoginDetector.isUniLoginBroker(redirectUrl)) {
-                            Timber.w("Redirect to UniLogin broker — recovery required")
+                            Timber.w("Redirect to UniLogin broker — session anomaly")
                             return fail(LectioError.InvalidCredentials, "http_redirect_unilogin_broker")
                         }
 
                         if (redirectCount >= maxRedirects) {
-                            Timber.w("Exceeded %d redirects — recovery required", maxRedirects)
+                            Timber.w("Exceeded %d redirects — session anomaly", maxRedirects)
                             return fail(
                                 LectioError.InvalidCredentials,
                                 "http_redirect_budget_exceeded",
@@ -451,7 +626,11 @@ class LectioHttpEngine @Inject constructor(
             signals.autologinRevoked = true
         }
         val updated = LectioCookieJar.mergeSetCookies(current, setCookies, host) ?: return current
-        if (studentId != null) {
+        if (studentId != null && sessionEvents.sessionGeneration != signals.generationAtStart) {
+            // Logged out (or logged in anew) while this answer was on its way: persisting it
+            // would bring the old session's cookies back.
+            Timber.w("Session changed mid-request — not persisting its cookies")
+        } else if (studentId != null) {
             try {
                 credentialStore.updateCredentials(updated, studentId)
             } catch (e: Exception) {
@@ -523,5 +702,40 @@ class LectioHttpEngine @Inject constructor(
 
     companion object {
         private val FORM_URLENCODED = "application/x-www-form-urlencoded; charset=UTF-8".toMediaType()
+    }
+}
+
+/**
+ * Which URLs may decide that the session is dead.
+ *
+ * Canonical: a page under `/lectio/<the student's own gymId>/` on a Lectio host that is not a
+ * file, document or image handler. Anything else (another school's page, `GetImage.aspx`, an
+ * attachment, a static file) can bounce to the login page or answer 403 for reasons that have
+ * nothing to do with our login.
+ */
+internal object LectioUrlKind {
+    private val NON_PAGE_HANDLERS = setOf(
+        "getimage.aspx",
+        "dokumenthent.aspx",
+        "exercisefileget.aspx",
+        "filehandler.aspx",
+    )
+    private val STATIC_EXTENSIONS = listOf(
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico",
+        ".pdf", ".css", ".js", ".docx", ".xlsx", ".pptx", ".zip",
+    )
+
+    /** With an unknown own school every request counts as canonical (the old behaviour). */
+    fun isCanonical(url: HttpUrl, ownGymId: Int?): Boolean {
+        if (ownGymId == null) return true
+        val host = url.host
+        if (host != "lectio.dk" && !host.endsWith(".lectio.dk")) return false
+        val segments = url.pathSegments
+        if (segments.size < 3) return false
+        if (!segments[0].equals("lectio", ignoreCase = true) || segments[1] != ownGymId.toString()) return false
+        if (segments.any { it.equals("img", ignoreCase = true) }) return false
+        val last = segments.last().lowercase()
+        if (last in NON_PAGE_HANDLERS) return false
+        return STATIC_EXTENSIONS.none { last.endsWith(it) }
     }
 }

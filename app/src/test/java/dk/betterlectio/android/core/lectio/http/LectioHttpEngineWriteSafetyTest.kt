@@ -124,18 +124,22 @@ class LectioHttpEngineWriteSafetyTest {
     }
 
     @Test
-    fun post_rejected_by_auth_bounce_may_recover_once() = runBlocking {
-        // 302 → UniLogin on the first hop: Lectio never ran the handler, so the one
-        // session-recovery attempt may re-send it.
+    fun post_rejected_by_auth_bounce_expires_the_session_and_is_not_resent() = runBlocking {
+        // 302 → UniLogin on the first hop of a canonical page: the session is gone. There is
+        // no recovery re-send any more, so the POST goes out exactly once.
         server.enqueue(
             MockResponse().setResponseCode(302)
                 .addHeader("Location", "https://broker.unilogin.dk/auth/realms/broker"),
         )
         server.enqueue(MockResponse().setResponseCode(200).setBody("sent"))
         store.saveCredentials(creds, "s1")
-        val result = engine.execute(post().copy(studentId = "s1"), creds)
-        assertTrue(result.response.body.contains("sent"))
-        assertEquals(2, server.requestCount)
+        try {
+            engine.execute(post().copy(studentId = "s1"), creds)
+            org.junit.Assert.fail("expected LectioError.SessionExpired")
+        } catch (_: LectioError.SessionExpired) {
+            // expected
+        }
+        assertEquals(1, server.requestCount)
     }
 
     @Test

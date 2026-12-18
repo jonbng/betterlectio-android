@@ -8,8 +8,10 @@ import com.posthog.PostHogEvent
 import com.posthog.android.PostHogAndroid
 import com.posthog.android.PostHogAndroidConfig
 import dagger.hilt.android.HiltAndroidApp
+import dk.betterlectio.android.core.lectio.session.AppForegroundState
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.analytics.AppAnalytics
+import dk.betterlectio.android.core.analytics.SessionTelemetry
 import dk.betterlectio.android.feature.feedback.FeedbackLogBuffer
 import timber.log.Timber
 import javax.inject.Inject
@@ -26,8 +28,13 @@ class BetterLectioApp : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var feedbackLogBuffer: FeedbackLogBuffer
 
+    @Inject
+    lateinit var foregroundState: AppForegroundState
+
     override fun onCreate() {
         super.onCreate()
+        // Before any activity starts: the session engine's background gate reads it.
+        foregroundState.register(this)
         // Hilt fields are injected after super.onCreate() returns for @HiltAndroidApp.
         // Plant trees on the first opportunity after injection — see plantLogging().
         // restore() is called from MainActivity to ensure injection is ready.
@@ -122,6 +129,7 @@ class BetterLectioApp : Application(), SingletonImageLoader.Factory {
             "review_prompt_negative",
             "review_prompt_dismissed",
             "review_play_flow_requested",
+            SessionTelemetry.EVENT_GATE,
         )
         val DEDUPED_POSTHOG_EVENTS = setOf(
             AppAnalytics.Event.AUTH_LOGIN_FAILED,
