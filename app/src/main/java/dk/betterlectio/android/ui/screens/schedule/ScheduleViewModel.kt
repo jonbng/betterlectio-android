@@ -9,7 +9,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dk.betterlectio.android.R
 import dk.betterlectio.android.core.analytics.AppAnalytics
+import dk.betterlectio.android.BuildConfig
 import dk.betterlectio.android.core.i18n.UiText
+import dk.betterlectio.android.core.lectio.scrape.LectioUrls
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
@@ -23,8 +25,8 @@ import dk.betterlectio.android.feature.referral.referralUnlockProgress
 import dk.betterlectio.android.feature.review.ReviewPromptCoordinator
 import dk.betterlectio.android.feature.review.ReviewTrigger
 import dk.betterlectio.android.feature.schedule.LessonDetail
+import dk.betterlectio.android.feature.schedule.LessonDetailFallback
 import dk.betterlectio.android.feature.schedule.PendingScheduleDate
-import dk.betterlectio.android.feature.schedule.PrivateEventDraft
 import dk.betterlectio.android.feature.schedule.PrivateEventIds
 import dk.betterlectio.android.feature.schedule.ScheduleDay
 import dk.betterlectio.android.feature.schedule.ScheduleEvent
@@ -48,7 +50,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
+import java.time.LocalTime
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
@@ -66,16 +68,17 @@ data class ScheduleUiState(
     val selectedEvent: ScheduleEvent? = null,
     val lessonDetail: LessonDetail? = null,
     val detailLoading: Boolean = false,
-    val showPrivateEvent: Boolean = false,
-    /** Non-null when editing an existing private event. */
-    val editingPrivateEventId: String? = null,
-    val privateTitle: String = "",
-    val privateNote: String = "",
-    val privateStartDate: String = "",
-    val privateStartTime: String = "08:00",
-    val privateEndDate: String = "",
-    val privateEndTime: String = "09:00",
-    val message: UiText? = null,
+    /** Set when the lesson page couldn't be fetched (and no saved copy exists). */
+    val lessonDetailError: AppError? = null,
+    /** The private-appointment sheet; null when closed. */
+    val privateForm: PrivateEventFormState? = null,
+    /** Asking 'Slet aftalen?' for this event. */
+    val deleteConfirm: ScheduleEvent? = null,
+    val deleting: Boolean = false,
+    /** Delete failed; shown in the lesson sheet in the error colour. */
+    val deleteError: UiText? = null,
+    /** One-shot snackbar on Skema ('Aftalen er oprettet' …). */
+    val snackbar: UiText? = null,
     val error: AppError? = null,
 )
 
@@ -373,7 +376,17 @@ class ScheduleViewModel @Inject constructor(
 
     fun selectEvent(event: ScheduleEvent?) {
         if (event == null) {
-            _state.update { it.copy(selectedEvent = null, lessonDetail = null, detailLoading = false) }
+            detailJob?.cancel()
+            _state.update {
+                it.copy(
+                    selectedEvent = null,
+                    lessonDetail = null,
+                    detailLoading = false,
+                    lessonDetailError = null,
+                    deleteConfirm = null,
+                    deleteError = null,
+                )
+            }
             return
         }
         PostHog.capture(
@@ -384,131 +397,142 @@ class ScheduleViewModel @Inject constructor(
                 "lesson_status" to event.status.name,
             ),
         )
-        _state.update { it.copy(selectedEvent = event, detailLoading = true, lessonDetail = null) }
-        viewModelScope.launch {
-            when (val res = repository.loadLessonDetail(event)) {
+        _state.update {
+            it.copy(selectedEvent = event, deleteError = null, deleteConfirm = null)
+        }
+        loadLessonDetail(event)
+    }
+
+    /** [Prøv igen] in the lesson sheet. */
+    fun retryLessonDetail() {
+        val event = _state.value.selectedEvent ?: return
+        loadLessonDetail(event)
+    }
+
+    private var detailJob: kotlinx.coroutines.Job? = null
+
+    private fun loadLessonDetail(event: ScheduleEvent) {
+        detailJob?.cancel()
+        _state.update { it.copy(detailLoading = true, lessonDetail = null, lessonDetailError = null) }
+        detailJob = viewModelScope.launch {
+            val res = if (debugFailLessonDetail()) {
+                AppResult.Failure(AppError.Offline)
+            } else {
+                repository.loadLessonDetail(event)
+            }
+            if (_state.value.selectedEvent?.id != event.id) return@launch
+            when (res) {
                 is AppResult.Success -> _state.update {
-                    it.copy(detailLoading = false, lessonDetail = res.data)
+                    it.copy(detailLoading = false, lessonDetail = res.data, lessonDetailError = null)
                 }
+                // Keep the failure visible; the brick's own note/homework still show below it.
                 is AppResult.Failure -> _state.update {
                     it.copy(
                         detailLoading = false,
-                        lessonDetail = LessonDetail(
-                            eventId = event.id,
-                            title = event.title,
-                            note = event.notes,
-                            homework = event.homework,
-                        ),
+                        lessonDetail = LessonDetailFallback.fromEvent(event),
+                        lessonDetailError = res.error,
                     )
                 }
             }
         }
     }
 
-    fun openPrivateEventSheet() {
-        val d = _state.value.selectedDate
-        val fmt = DateTimeFormatter.ofPattern("dd/MM-yyyy")
-        _state.update {
-            it.copy(
-                showPrivateEvent = true,
-                editingPrivateEventId = null,
-                privateTitle = "",
-                privateNote = "",
-                privateStartDate = d.format(fmt),
-                privateEndDate = d.format(fmt),
-                privateStartTime = "08:00",
-                privateEndTime = "09:00",
-                message = null,
-            )
+    /**
+     * Debug builds in demo mode only: `bl_debug.xml` → `fail_lesson_detail=true` makes the
+     * lesson sheet show its error state, so it can be checked on an emulator without Lectio.
+     */
+    private fun debugFailLessonDetail(): Boolean {
+        if (!BuildConfig.DEBUG || session.currentStudent?.isDemo != true) return false
+        return appContext.getSharedPreferences("bl_debug", Context.MODE_PRIVATE)
+            .getBoolean("fail_lesson_detail", false)
+    }
+
+    /**
+     * Lectio's own page for [event], for [Åbn i Lectio]. Opened in the system browser
+     * (plain ACTION_VIEW), never with the app's cookies. Null in demo mode.
+     */
+    fun lessonLectioUrl(event: ScheduleEvent): String? {
+        val student = session.currentStudent ?: return null
+        // Demo has no real Lectio page; only the debug error-state switch shows the button.
+        if (student.isDemo) {
+            return if (debugFailLessonDetail()) LectioUrls.buildUrl(student.gymId, "forside.aspx").toString() else null
         }
+        val path = PrivateEventIds.updatePath(event.id)
+            ?.takeIf { PrivateEventIds.isPrivateEvent(event) }
+            ?: run {
+                val absId = event.id.removePrefix("ABS").removePrefix("PRV")
+                if (absId.isBlank() || !absId.all { it.isDigit() }) return null
+                "aktivitet/aktivitetforside2.aspx?absid=$absId&elevid=${student.studentId}"
+            }
+        return LectioUrls.buildUrl(student.gymId, path).toString()
+    }
+
+    private val privateActions = PrivateEventActions(repository)
+
+    fun openPrivateEventSheet() {
+        _state.update { it.copy(privateForm = PrivateEventForm.newForm(it.selectedDate)) }
     }
 
     fun openEditPrivateEvent(event: ScheduleEvent) {
-        val dateFmt = DateTimeFormatter.ofPattern("dd/MM-yyyy")
-        val timeFmt = DateTimeFormatter.ofPattern("HH:mm")
-        _state.update {
-            it.copy(
-                showPrivateEvent = true,
-                editingPrivateEventId = event.id,
-                privateTitle = event.title,
-                privateNote = event.notes.orEmpty(),
-                privateStartDate = (event.start?.toLocalDate() ?: event.date).format(dateFmt),
-                privateEndDate = (event.end?.toLocalDate() ?: event.date).format(dateFmt),
-                privateStartTime = event.start?.format(timeFmt) ?: "08:00",
-                privateEndTime = event.end?.format(timeFmt) ?: "09:00",
-                message = null,
-            )
-        }
+        _state.update { it.copy(privateForm = PrivateEventForm.editForm(event)) }
     }
 
     fun closePrivateEventSheet() {
-        _state.update { it.copy(showPrivateEvent = false, editingPrivateEventId = null) }
+        // Never drop the sheet while a save is on its way: the outcome must be shown.
+        if (_state.value.privateForm?.saving == true) return
+        _state.update { it.copy(privateForm = null) }
     }
 
-    fun updatePrivateField(
-        title: String? = null,
-        note: String? = null,
-        startDate: String? = null,
-        startTime: String? = null,
-        endDate: String? = null,
-        endTime: String? = null,
-    ) {
-        _state.update {
-            it.copy(
-                privateTitle = title ?: it.privateTitle,
-                privateNote = note ?: it.privateNote,
-                privateStartDate = startDate ?: it.privateStartDate,
-                privateStartTime = startTime ?: it.privateStartTime,
-                privateEndDate = endDate ?: it.privateEndDate,
-                privateEndTime = endTime ?: it.privateEndTime,
-            )
-        }
+    private fun updateForm(transform: (PrivateEventFormState) -> PrivateEventFormState) {
+        _state.update { s -> s.privateForm?.let { s.copy(privateForm = transform(it)) } ?: s }
     }
+
+    fun setPrivateTitle(value: String) = updateForm { it.copy(title = value, error = null) }
+    fun setPrivateNote(value: String) = updateForm { it.copy(note = value) }
+    fun setPrivateStartDate(date: LocalDate) = updateForm { PrivateEventForm.withStartDate(it, date) }
+    fun setPrivateStartTime(time: LocalTime) = updateForm { PrivateEventForm.withStartTime(it, time) }
+    fun setPrivateEndDate(date: LocalDate) = updateForm { PrivateEventForm.withEndDate(it, date) }
+    fun setPrivateEndTime(time: LocalTime) = updateForm { PrivateEventForm.withEndTime(it, time) }
 
     fun savePrivateEvent() {
-        val s = _state.value
-        if (s.privateTitle.isBlank()) {
-            _state.update { it.copy(message = UiText.Res(R.string.private_event_title_required)) }
+        val form = _state.value.privateForm ?: return
+        if (form.saving) return
+        PrivateEventForm.validate(form)?.let { message ->
+            updateForm { it.copy(error = message) }
             return
         }
+        updateForm { it.copy(saving = true, error = null) }
         viewModelScope.launch {
-            val draft = PrivateEventDraft(
-                title = s.privateTitle,
-                startDate = s.privateStartDate,
-                startTime = s.privateStartTime,
-                endDate = s.privateEndDate,
-                endTime = s.privateEndTime,
-                note = s.privateNote,
-                eventId = s.editingPrivateEventId,
-            )
-            val isEdit = s.editingPrivateEventId != null
-            when (val res = repository.createPrivateEvent(draft)) {
-                is AppResult.Success -> {
+            when (val outcome = privateActions.save(form)) {
+                is PrivateEventActions.SaveOutcome.Saved -> {
                     PostHog.capture(
-                        event = if (isEdit) "private_event_updated" else "private_event_created",
+                        event = if (outcome.isEdit) "private_event_updated" else "private_event_created",
                     )
                     _state.update {
                         it.copy(
-                            showPrivateEvent = false,
-                            editingPrivateEventId = null,
+                            privateForm = null,
                             selectedEvent = null,
                             lessonDetail = null,
-                            message = UiText.Res(
-                                if (isEdit) R.string.private_event_updated
-                                else R.string.private_event_created,
+                            snackbar = UiText.Res(
+                                if (outcome.isEdit) R.string.private_event_snack_updated
+                                else R.string.private_event_snack_created,
                             ),
                         )
                     }
-                    if (!isEdit) {
+                    if (!outcome.isEdit) {
                         reviewPromptCoordinator.maybePrompt(ReviewTrigger.PrivateEventCreated)
                     }
                     // Invalidate cache for the week and reload
                     weekCache.clear()
                     refresh(force = true)
                 }
-                is AppResult.Failure -> _state.update {
-                    it.copy(message = UiText.Raw(res.error.toString()))
+                is PrivateEventActions.SaveOutcome.Failed -> updateForm {
+                    it.copy(saving = false, error = outcome.message)
                 }
+                is PrivateEventActions.SaveOutcome.Invalid -> updateForm {
+                    it.copy(saving = false, error = outcome.message)
+                }
+                PrivateEventActions.SaveOutcome.Busy -> Unit
             }
         }
     }
@@ -519,20 +543,44 @@ class ScheduleViewModel @Inject constructor(
         PrivateEventIds.isPrivateEvent(event) ||
             repository.localPrivate.contains(event.id)
 
-    fun deletePrivateEvent(event: ScheduleEvent) {
+    /** First tap on 'Slet': ask 'Slet aftalen?'. */
+    fun requestDeletePrivateEvent(event: ScheduleEvent) {
+        _state.update { it.copy(deleteConfirm = event, deleteError = null) }
+    }
+
+    fun cancelDeletePrivateEvent() {
+        _state.update { it.copy(deleteConfirm = null) }
+    }
+
+    fun confirmDeletePrivateEvent() {
+        val event = _state.value.deleteConfirm ?: return
+        if (_state.value.deleting) return
+        _state.update { it.copy(deleteConfirm = null, deleting = true, deleteError = null) }
         viewModelScope.launch {
-            repository.deletePrivateEvent(event)
-            PostHog.capture(event = "private_event_deleted")
-            _state.update {
-                it.copy(
-                    selectedEvent = null,
-                    lessonDetail = null,
-                    message = UiText.Res(R.string.private_event_deleted),
-                )
+            when (val outcome = privateActions.delete(event)) {
+                PrivateEventActions.DeleteOutcome.Deleted -> {
+                    PostHog.capture(event = "private_event_deleted")
+                    _state.update {
+                        it.copy(
+                            deleting = false,
+                            selectedEvent = null,
+                            lessonDetail = null,
+                            snackbar = UiText.Res(R.string.private_event_snack_deleted),
+                        )
+                    }
+                    weekCache.clear()
+                    refresh(force = true)
+                }
+                is PrivateEventActions.DeleteOutcome.Failed -> _state.update {
+                    it.copy(deleting = false, deleteError = outcome.message)
+                }
+                PrivateEventActions.DeleteOutcome.Busy -> _state.update { it.copy(deleting = false) }
             }
-            weekCache.clear()
-            refresh(force = true)
         }
+    }
+
+    fun consumeSnackbar() {
+        _state.update { it.copy(snackbar = null) }
     }
 
     private fun maybePromptReferral() {

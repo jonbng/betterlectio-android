@@ -37,7 +37,7 @@ class ScheduleRepository @Inject constructor(
     private val supabaseSchedule: SupabaseScheduleService,
     private val directoryRepo: DirectoryRepository,
     private val calendarFeedWeekSync: CalendarFeedWeekSync,
-) {
+) : PrivateEventWriter {
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** Demo/local private events created this session (also used when Lectio POST is unavailable). */
     internal val localPrivate = LocalPrivateEvents()
@@ -125,24 +125,18 @@ class ScheduleRepository @Inject constructor(
 
         return when (val res = client.get(path, FetchPriority.Important)) {
             is AppResult.Failure -> {
-                val fallback = LessonDetail(
-                    eventId = event.id,
-                    title = event.title,
-                    note = event.notes,
-                    homework = event.homework,
-                    contentBlocks = listOfNotNull(
-                        event.notes?.let { LessonContentBlock("note", it) },
-                        event.homework?.let {
-                            LessonContentBlock("paragraph", it, isHomework = true)
-                        },
-                    ),
-                )
                 // Still best-effort push whatever we have locally
-                syncLessonContentBestEffort(student.studentId, event, fallback)
-                AppResult.Success(fallback)
+                syncLessonContentBestEffort(student.studentId, event, LessonDetailFallback.fromEvent(event))
+                // Keep the failure (the sheet shows 'Kunne ikke hente lektionen'), unless we
+                // have an earlier copy of this lesson page.
+                LessonDetailFallback.onFetchFailure(
+                    event = event,
+                    error = res.error,
+                    cachedHtml = cache.get(lessonCacheKey(event)),
+                ) { html -> LessonDetailParser.parse(html, event.id, event.title) }
             }
             is AppResult.Success -> {
-                cache.put("lesson_${event.id}", res.data.body)
+                cache.put(lessonCacheKey(event), res.data.body)
                 var detail = LessonDetailParser.parse(res.data.body, event.id, event.title).let { parsed ->
                     parsed.copy(
                         note = parsed.note ?: event.notes,
@@ -155,6 +149,8 @@ class ScheduleRepository @Inject constructor(
             }
         }
     }
+
+    private fun lessonCacheKey(event: ScheduleEvent) = "lesson_${event.id}"
 
     /** Extension: members.aspx via holdelementid — never fail the whole detail if members fail. */
     private suspend fun attachParticipants(detail: LessonDetail): LessonDetail {
@@ -359,6 +355,12 @@ class ScheduleRepository @Inject constructor(
             }
         }
     }
+
+    override suspend fun savePrivateEvent(draft: PrivateEventDraft): AppResult<ScheduleEvent> =
+        createPrivateEvent(draft)
+
+    override suspend fun removePrivateEvent(event: ScheduleEvent): AppResult<Unit> =
+        deletePrivateEvent(event)
 
     fun localPrivateEventsSnapshot(): List<ScheduleEvent> = localPrivate.snapshot()
 

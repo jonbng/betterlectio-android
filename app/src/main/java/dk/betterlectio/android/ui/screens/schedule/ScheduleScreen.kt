@@ -12,14 +12,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,7 +33,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -59,6 +63,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import dk.betterlectio.android.R
 import dk.betterlectio.android.core.i18n.asString
+import dk.betterlectio.android.core.i18n.resolve
+import dk.betterlectio.android.core.i18n.toUiText
+import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.feature.directory.DirectoryEntity
 import dk.betterlectio.android.feature.directory.DirectoryEntityKind
 import dk.betterlectio.android.feature.live.LiveLessonBoundary
@@ -92,11 +99,17 @@ import java.time.format.TextStyle
 @Composable
 fun ScheduleScreen(
     viewModel: ScheduleViewModel = hiltViewModel(),
+    overviewViewModel: OverviewViewModel = hiltViewModel(),
     scrollToTopToken: Int = 0,
     onOpenPerson: ((DirectoryEntity) -> Unit)? = null,
 ) {
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.onVisible() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.onVisible()
+        overviewViewModel.onVisible()
+    }
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val overviewState by overviewViewModel.state.collectAsStateWithLifecycle()
+    LaunchedEffect(state.eventsByDate) { overviewViewModel.onScheduleChanged(state.eventsByDate) }
     val calendarStyle by viewModel.calendarStyle.collectAsStateWithLifecycle()
     // Subscribe so bricks recompose when Supabase lesson mappings / color mode change.
     @Suppress("UNUSED_VARIABLE")
@@ -152,6 +165,16 @@ fun ScheduleScreen(
         snackbarHostState.showSnackbar(message)
         viewModel.consumeReferralCelebration()
     }
+
+    // 'Aftalen er oprettet' / 'gemt' / 'slettet' land here after the sheet has closed.
+    LaunchedEffect(state.snackbar) {
+        val message = state.snackbar ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message.resolve(context))
+        viewModel.consumeSnackbar()
+    }
+
+    // The 'I dag' overview shows now/next itself, so the slim live header steps aside.
+    val overviewOnScreen = state.selectedDate == today && !overviewState.collapsed
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -211,7 +234,7 @@ fun ScheduleScreen(
                 else -> {
                     Column(Modifier.fillMaxSize()) {
                         // Live lesson header (iOS ScheduleHeaderView)
-                        LiveLessonHeader(liveHeader)
+                        LiveLessonHeader(if (overviewOnScreen) null else liveHeader)
 
                         // Compact day strip — week lives in the app bar subtitle
                         val weekDays = state.week?.days.orEmpty()
@@ -271,11 +294,29 @@ fun ScheduleScreen(
                                 ?: state.week?.days?.find { it.date == date }?.events
                                 ?: emptyList()
 
+                            val isToday = date == LocalDate.now()
                             DayPageContent(
                                 date = date,
                                 events = events,
                                 calendarStyle = calendarStyle,
                                 viewModel = viewModel,
+                                header = if (isToday) {
+                                    {
+                                        TodayOverviewHeader(
+                                            state = overviewState,
+                                            todayEvents = events,
+                                            now = now,
+                                            displayTitle = viewModel::displayTitle,
+                                            accentFor = { Color(viewModel.accentArgbFor(it)) },
+                                            onLessonClick = viewModel::selectEvent,
+                                            onCollapsedChange = overviewViewModel::setCollapsed,
+                                            onOpenTarget = overviewViewModel::open,
+                                            onRetryAktuelt = overviewViewModel::retryAktuelt,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
                             )
                         }
                     }
@@ -330,6 +371,30 @@ fun ScheduleScreen(
                         CircularProgressIndicator()
                     }
 
+                    state.lessonDetailError?.let { error ->
+                        Spacer(Modifier.height(16.dp))
+                        LessonLoadErrorCard(
+                            error = error,
+                            onRetry = viewModel::retryLessonDetail,
+                            lectioUrl = viewModel.lessonLectioUrl(event),
+                        )
+                    }
+
+                    if (state.lessonDetail?.isFromCache == true) {
+                        Spacer(Modifier.height(12.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                stringResource(R.string.lesson_from_cache),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = viewModel::retryLessonDetail) {
+                                Text(stringResource(R.string.action_retry))
+                            }
+                        }
+                    }
+
                     state.lessonDetail?.let { detail ->
                         val homeworkBlocks = detail.contentBlocks.filter { it.isHomework }
                         val otherBlocks = detail.contentBlocks.filter { !it.isHomework }
@@ -347,7 +412,7 @@ fun ScheduleScreen(
                             teachers.none { it.id == p.id } && students.none { it.id == p.id }
                         }
 
-                        if (!state.detailLoading && !hasNote && !hasBody &&
+                        if (!state.detailLoading && state.lessonDetailError == null && !hasNote && !hasBody &&
                             detail.participants.isEmpty() && detail.resources.isEmpty()
                         ) {
                             Spacer(Modifier.height(16.dp))
@@ -457,10 +522,28 @@ fun ScheduleScreen(
                     if (viewModel.canDeleteEvent(event)) {
                         Spacer(Modifier.height(8.dp))
                         TextButton(
-                            onClick = { viewModel.deletePrivateEvent(event) },
+                            onClick = { viewModel.requestDeletePrivateEvent(event) },
+                            enabled = !state.deleting,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(stringResource(R.string.private_event_delete))
+                            if (state.deleting) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text(stringResource(R.string.private_event_deleting))
+                            } else {
+                                Text(
+                                    stringResource(R.string.private_event_delete),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                        state.deleteError?.let { message ->
+                            Text(
+                                message.asString(),
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
                         }
                     }
                 }
@@ -473,68 +556,39 @@ fun ScheduleScreen(
         }
     }
 
-    if (state.showPrivateEvent) {
-        ModalBottomSheet(onDismissRequest = viewModel::closePrivateEventSheet) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .imePadding()
-                    .navigationBarsPadding()
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    if (state.editingPrivateEventId != null) {
-                        stringResource(R.string.private_event_edit_title)
-                    } else {
-                        stringResource(R.string.private_event_title)
-                    },
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                OutlinedTextField(
-                    value = state.privateTitle,
-                    onValueChange = { viewModel.updatePrivateField(title = it) },
-                    label = { Text(stringResource(R.string.private_event_name)) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = state.privateStartDate,
-                    onValueChange = { viewModel.updatePrivateField(startDate = it) },
-                    label = { Text(stringResource(R.string.private_event_start_date)) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = state.privateStartTime,
-                    onValueChange = { viewModel.updatePrivateField(startTime = it) },
-                    label = { Text(stringResource(R.string.private_event_start_time)) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = state.privateEndDate,
-                    onValueChange = { viewModel.updatePrivateField(endDate = it) },
-                    label = { Text(stringResource(R.string.private_event_end_date)) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = state.privateEndTime,
-                    onValueChange = { viewModel.updatePrivateField(endTime = it) },
-                    label = { Text(stringResource(R.string.private_event_end_time)) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = state.privateNote,
-                    onValueChange = { viewModel.updatePrivateField(note = it) },
-                    label = { Text(stringResource(R.string.private_event_note)) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                state.message?.let { Text(it.asString(), color = MaterialTheme.colorScheme.primary) }
-                Button(onClick = viewModel::savePrivateEvent, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.private_event_save))
+    state.privateForm?.let { form ->
+        PrivateEventSheet(
+            form = form,
+            onDismiss = viewModel::closePrivateEventSheet,
+            onTitleChange = viewModel::setPrivateTitle,
+            onNoteChange = viewModel::setPrivateNote,
+            onStartDate = viewModel::setPrivateStartDate,
+            onStartTime = viewModel::setPrivateStartTime,
+            onEndDate = viewModel::setPrivateEndDate,
+            onEndTime = viewModel::setPrivateEndTime,
+            onSave = viewModel::savePrivateEvent,
+        )
+    }
+
+    state.deleteConfirm?.let {
+        AlertDialog(
+            onDismissRequest = viewModel::cancelDeletePrivateEvent,
+            title = { Text(stringResource(R.string.private_event_delete_confirm_title)) },
+            text = { Text(stringResource(R.string.private_event_delete_confirm_body)) },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmDeletePrivateEvent) {
+                    Text(
+                        stringResource(R.string.private_event_delete_confirm_action),
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
-                Spacer(Modifier.height(16.dp))
-            }
-        }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::cancelDeletePrivateEvent) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
     }
 
     if (nudgeVisible) {
@@ -598,6 +652,7 @@ private fun DayPageContent(
     events: List<ScheduleEvent>,
     calendarStyle: CalendarStyle,
     viewModel: ScheduleViewModel,
+    header: (@Composable () -> Unit)? = null,
 ) {
     if (calendarStyle == CalendarStyle.PROFESSIONAL) {
         TimelineDayView(
@@ -607,6 +662,7 @@ private fun DayPageContent(
             accentFor = { Color(viewModel.accentArgbFor(it)) },
             onEventClick = { viewModel.selectEvent(it) },
             modifier = Modifier.fillMaxSize(),
+            header = header,
         )
     } else {
         StandardDayList(
@@ -615,7 +671,55 @@ private fun DayPageContent(
             accentFor = { Color(viewModel.accentArgbFor(it)) },
             onEventClick = { viewModel.selectEvent(it) },
             modifier = Modifier.fillMaxSize(),
+            header = header,
         )
+    }
+}
+
+/** 'Kunne ikke hente lektionen' with [Prøv igen] and, when we know the page, [Åbn i Lectio]. */
+@Composable
+private fun LessonLoadErrorCard(
+    error: AppError,
+    onRetry: () -> Unit,
+    lectioUrl: String?,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                if (error == AppError.Offline) Icons.Outlined.CloudOff else Icons.Outlined.ErrorOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                stringResource(R.string.lesson_load_failed),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            error.toUiText().asString(),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(onClick = onRetry) { Text(stringResource(R.string.action_retry)) }
+            lectioUrl?.let { url ->
+                OutlinedButton(onClick = { openInBrowser(context, url) }) {
+                    Text(stringResource(R.string.lesson_open_in_lectio))
+                }
+            }
+        }
     }
 }
 
