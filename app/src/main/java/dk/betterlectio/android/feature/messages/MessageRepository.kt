@@ -980,10 +980,22 @@ class MessageRepository @Inject constructor(
         noReplyName: String = "",
     ): AppResult<String> {
         if (attachments.isEmpty()) return AppResult.Success(html)
+        // Check every file's size before the first upload, so a too-large
+        // file never leaves earlier uploads half-attached.
+        attachments.firstOrNull { AttachmentUploadLimit.isTooLarge(attachmentSize(it)) }?.let { att ->
+            return AppResult.Failure(AppError.Unknown(AttachmentUploadLimit.tooLargeMessage(att.displayName)))
+        }
         var current = html
         for (att in attachments) {
-            val bytes = readUriBytes(att.uri)
-                ?: return AppResult.Failure(AppError.Unknown("Kunne ikke læse fil: ${att.displayName}"))
+            val bytes = when (val read = readUriBytes(att.uri)) {
+                is AttachmentUploadLimit.Read.Ok -> read.bytes
+                AttachmentUploadLimit.Read.TooLarge -> return AppResult.Failure(
+                    AppError.Unknown(AttachmentUploadLimit.tooLargeMessage(att.displayName)),
+                )
+                AttachmentUploadLimit.Read.Unreadable -> return AppResult.Failure(
+                    AppError.Unknown(AttachmentUploadLimit.unreadableMessage(att.displayName)),
+                )
+            }
             val uploaded = documentUpload.upload(att.displayName, att.mimeType, bytes, priority)
             val serializedId = when (uploaded) {
                 is AppResult.Failure -> return uploaded
@@ -1019,10 +1031,31 @@ class MessageRepository @Inject constructor(
         return AppResult.Success(current)
     }
 
-    private fun readUriBytes(uri: Uri): ByteArray? = try {
-        appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+    /** Size from the picker metadata, else from the provider; null when unknown. */
+    private fun attachmentSize(att: ComposeAttachment): Long? {
+        att.sizeBytes?.takeIf { it >= 0 }?.let { return it }
+        return try {
+            appContext.contentResolver.openAssetFileDescriptor(att.uri, "r")?.use { afd ->
+                afd.length.takeIf { it >= 0 }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Bounded read: never more than [AttachmentUploadLimit.MAX_BYTES] in
+     * memory. OutOfMemoryError is an Error, not an Exception, so it is caught
+     * explicitly instead of crashing the app.
+     */
+    private fun readUriBytes(uri: Uri): AttachmentUploadLimit.Read = try {
+        appContext.contentResolver.openInputStream(uri)
+            ?.use { AttachmentUploadLimit.readBounded(it) }
+            ?: AttachmentUploadLimit.Read.Unreadable
+    } catch (_: OutOfMemoryError) {
+        AttachmentUploadLimit.Read.TooLarge
     } catch (_: Exception) {
-        null
+        AttachmentUploadLimit.Read.Unreadable
     }
 
     fun resolveAttachmentMeta(uri: Uri): ComposeAttachment {

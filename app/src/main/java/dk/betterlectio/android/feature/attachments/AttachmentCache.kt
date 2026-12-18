@@ -37,6 +37,8 @@ class AttachmentCache {
 
     fun put(url: String, displayName: String, bytes: ByteArray): File {
         val safeName = AttachmentMime.sanitizeFileName(displayName)
+        // The OS may clear cacheDir (and this folder) while the app runs.
+        dir.mkdirs()
         val target = File(dir, keyFor(url) + SEP + safeName)
         dir.listFiles()
             ?.filter { it.isFile && it.name.startsWith(keyFor(url) + SEP) && it != target }

@@ -57,4 +57,21 @@ class AttachmentCacheTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun putRecreatesDirectoryClearedByTheOs() {
+        val parent = createTempDirectory(prefix = "att-cache-parent").toFile()
+        try {
+            val dir = java.io.File(parent, "attachments")
+            val cache = AttachmentCache(dir)
+            // Regression: FileNotFoundException when the OS cleared cacheDir.
+            dir.deleteRecursively()
+            val url = "https://www.lectio.dk/lectio/1/GetFile.aspx?documentid=2"
+            val file = cache.put(url, "Noter.pdf", "%PDF".toByteArray())
+            assertTrue(file.exists())
+            assertEquals("%PDF", cache.find(url)!!.readText())
+        } finally {
+            parent.deleteRecursively()
+        }
+    }
 }

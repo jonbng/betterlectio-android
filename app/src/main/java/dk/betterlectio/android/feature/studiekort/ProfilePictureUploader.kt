@@ -8,6 +8,7 @@ import dk.betterlectio.android.core.lectio.model.FetchPriority
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
+import dk.betterlectio.android.feature.messages.AttachmentUploadLimit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -28,8 +29,15 @@ class ProfilePictureUploader @Inject constructor(
             return AppResult.Success(Unit)
         }
         return try {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            // Bounded read: an unbounded readBytes() of a huge file throws
+            // OutOfMemoryError, which the catch below does not handle.
+            val read = context.contentResolver.openInputStream(uri)
+                ?.use { AttachmentUploadLimit.readBounded(it) }
                 ?: return AppResult.Failure(AppError.Unknown("Kunne ikke læse billede"))
+            val bytes = when (read) {
+                is AttachmentUploadLimit.Read.Ok -> read.bytes
+                else -> return AppResult.Failure(AppError.Unknown("Billedet er for stort"))
+            }
             if (bytes.isEmpty()) {
                 return AppResult.Failure(AppError.Unknown("Tom fil"))
             }

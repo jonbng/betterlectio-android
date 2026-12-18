@@ -171,6 +171,7 @@ import dk.betterlectio.android.ui.components.LectioImagePreviewDialog
 import dk.betterlectio.android.ui.components.PersonAvatar
 import dk.betterlectio.android.ui.components.LoadingBox
 import dk.betterlectio.android.ui.components.SectionHeader
+import dk.betterlectio.android.ui.components.uniqueLazyKeys
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
 import dk.betterlectio.android.ui.extension.ExtensionInviteSheet
@@ -647,7 +648,10 @@ fun MoreScreen(
                                             modifier = Modifier.padding(top = 8.dp),
                                         )
                                     }
-                                    items(day.events, key = { "re-${it.id}" }) { ev ->
+                                    // Event ids repeat (multi-day activities on every day,
+                                    // repeated bricks), and duplicate keys crash LazyColumn.
+                                    val eventKeys = uniqueLazyKeys(day.events, "re-${day.date}") { it.id }
+                                    itemsIndexed(day.events, key = { index, _ -> eventKeys[index] }) { _, ev ->
                                         AppListRow {
                                             AppListPrimary(ev.title, emphasized = true)
                                             AppListSecondary(ev.timeLabelText())
