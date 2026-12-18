@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Remote kill switch fallback (core/remoteconfig). Keep in sync with values/strings_remoteconfig.xml. -->
+<resources>
+    <string name="remote_fallback_title">Shown in Lectio for now</string>
+    <string name="remote_fallback_body">Lectio changed this page, so BetterLectio is not showing it right now. You can still see it directly in Lectio while we work on a fix.</string>
+    <string name="remote_fallback_open">Open in Lectio</string>
+    <string name="remote_fallback_unavailable">Open Lectio in your browser to see this page.</string>
+    <string name="remote_fallback_webview_subtitle">Lectio · view only</string>
+    <string name="remote_fallback_open_failed">Couldn\'t open Lectio. Try again.</string>
+    <string name="remote_fallback_session_lost">Lectio asked you to log in. Try opening the page again.</string>
+    <string name="remote_fallback_write_blocked">Changes are turned off in this view. Use Lectio in your browser to change anything.</string>
+</resources>

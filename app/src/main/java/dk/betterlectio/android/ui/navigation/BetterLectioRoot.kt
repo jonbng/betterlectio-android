@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -46,6 +47,9 @@ import dagger.hilt.components.SingletonComponent
 import dk.betterlectio.android.core.lectio.session.AuthState
 import dk.betterlectio.android.BuildConfig
 import dk.betterlectio.android.core.lectio.session.SessionController
+import dk.betterlectio.android.core.remoteconfig.RemotePageKeys
+import dk.betterlectio.android.core.remoteconfig.ui.RemoteConfigRefresher
+import dk.betterlectio.android.core.remoteconfig.ui.RemotePageGate
 import dk.betterlectio.android.feature.directory.DirectoryEntity
 import dk.betterlectio.android.feature.feedback.ShakeInteractionGate
 import dk.betterlectio.android.feature.messages.MessageRepository
@@ -60,6 +64,7 @@ import dk.betterlectio.android.ui.screens.assignments.AssignmentsScreen
 import dk.betterlectio.android.ui.screens.homework.HomeworkScreen
 import dk.betterlectio.android.ui.screens.messages.MessagesScreen
 import dk.betterlectio.android.ui.screens.more.MoreScreen
+import dk.betterlectio.android.ui.screens.more.MoreViewModel
 import dk.betterlectio.android.ui.screens.schedule.ScheduleScreen
 import kotlinx.coroutines.delay
 @Composable
@@ -140,6 +145,9 @@ private fun AuthenticatedShell(
     LaunchedEffect(showOnboarding) {
         reviewPromptCoordinator.setExternalPromptBlocking("onboarding", showOnboarding)
     }
+
+    // Remote kill switch: fetch on foreground + 10 min TTL. Fail-open: no RPC = no rules.
+    RemoteConfigRefresher()
 
     // Defer launch bookkeeping + extension invite until onboarding is done
     // so they never stack over the first-run gate.
@@ -267,46 +275,66 @@ private fun AuthenticatedShell(
             popExitTransition = { fadeOut(animationSpec = tween(140)) },
         ) {
             composable(AppDestination.Schedule.route) {
-                ScheduleScreen(
-                    scrollToTopToken = scheduleScroll,
-                    onOpenPerson = { person ->
-                        personRequest = person
-                        navController.navigate(AppDestination.More.route) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
+                RemotePageGate(pageKey = RemotePageKeys.SKEMA) {
+                    ScheduleScreen(
+                        scrollToTopToken = scheduleScroll,
+                        onOpenPerson = { person ->
+                            personRequest = person
+                            navController.navigate(AppDestination.More.route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
                             }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
             composable(AppDestination.Messages.route) {
-                MessagesScreen(scrollToTopToken = messagesScroll)
+                RemotePageGate(pageKey = RemotePageKeys.BESKEDER) {
+                    MessagesScreen(scrollToTopToken = messagesScroll)
+                }
             }
             composable(AppDestination.Homework.route) {
-                HomeworkScreen(scrollToTopToken = homeworkScroll)
+                RemotePageGate(pageKey = RemotePageKeys.LEKTIER) {
+                    HomeworkScreen(scrollToTopToken = homeworkScroll)
+                }
             }
             composable(AppDestination.Assignments.route) {
-                AssignmentsScreen(scrollToTopToken = assignmentsScroll)
+                RemotePageGate(pageKey = RemotePageKeys.OPGAVER) {
+                    AssignmentsScreen(scrollToTopToken = assignmentsScroll)
+                }
             }
             composable(AppDestination.More.route) {
-                MoreScreen(
-                    scrollToTopToken = moreScroll,
-                    personToOpen = personRequest,
-                    onPersonOpened = { personRequest = null },
-                    onComposeToPerson = {
-                        // PendingComposeRecipient is already offered by MoreViewModel;
-                        // switch tab so MessagesViewModel can open compose.
-                        navController.navigate(AppDestination.Messages.route) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
+                // Same instance MoreScreen would get (scoped to this back stack entry).
+                val moreViewModel: MoreViewModel = hiltViewModel()
+                val moreState by moreViewModel.state.collectAsStateWithLifecycle()
+                RemotePageGate(
+                    pageKey = RemotePageKeys.forMoreDestination(moreState.destination.name),
+                    onBack = moreViewModel::back,
+                    resetToken = moreScroll,
+                    forceReset = personRequest != null,
+                    onReset = moreViewModel::popToRoot,
+                ) {
+                    MoreScreen(
+                        viewModel = moreViewModel,
+                        scrollToTopToken = moreScroll,
+                        personToOpen = personRequest,
+                        onPersonOpened = { personRequest = null },
+                        onComposeToPerson = {
+                            // PendingComposeRecipient is already offered by MoreViewModel;
+                            // switch tab so MessagesViewModel can open compose.
+                            navController.navigate(AppDestination.Messages.route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
                             }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
         }
     }

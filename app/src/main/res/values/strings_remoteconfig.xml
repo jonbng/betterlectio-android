@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Remote kill switch fallback (core/remoteconfig). Keep in sync with values-en/strings_remoteconfig.xml. -->
+<resources>
+    <string name="remote_fallback_title">Vises i Lectio lige nu</string>
+    <string name="remote_fallback_body">Lectio har ændret denne side, så BetterLectio viser den ikke lige nu. Du kan stadig se den direkte i Lectio, og vi arbejder på en rettelse.</string>
+    <string name="remote_fallback_open">Åbn i Lectio</string>
+    <string name="remote_fallback_unavailable">Åbn Lectio i din browser for at se siden.</string>
+    <string name="remote_fallback_webview_subtitle">Lectio · kun visning</string>
+    <string name="remote_fallback_open_failed">Kunne ikke åbne Lectio. Prøv igen.</string>
+    <string name="remote_fallback_session_lost">Lectio bad om login. Prøv at åbne siden igen.</string>
+    <string name="remote_fallback_write_blocked">Ændringer er slået fra i denne visning. Brug Lectio i din browser for at ændre noget.</string>
+</resources>
