@@ -152,24 +152,36 @@ object SetCookieParser {
         return !at.isAfter(now)
     }
 
+    /**
+     * Cookie dates after the weekday is dropped. Like browsers (RFC 6265 §5.1.1) the weekday is
+     * ignored: it is often wrong in the wild, and java.time would reject the whole date.
+     */
     private val COOKIE_DATE_FORMATS = listOf(
-        DateTimeFormatter.RFC_1123_DATE_TIME,
-        // ASP.NET / Netscape style: "Mon, 01-Jan-1900 00:00:00 GMT"
-        DateTimeFormatter.ofPattern("EEE, dd-MMM-yyyy HH:mm:ss zzz", Locale.US),
-        DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US),
-        twoDigitYear("EEE, dd-MMM-"),
-        twoDigitYear("EEEE, dd-MMM-"),
+        // RFC 1123 / ASP.NET: "01 Jan 1970 00:00:00 GMT"
+        cookieDate("d MMM ", fourDigitYear = true),
+        // Netscape / ASP.NET: "01-Jan-1900 00:00:00 GMT"
+        cookieDate("d-MMM-", fourDigitYear = true),
+        // RFC 850: "09-Nov-99 23:12:40 GMT"
+        cookieDate("d-MMM-", fourDigitYear = false),
+        cookieDate("d MMM ", fourDigitYear = false),
     )
 
     /** RFC 6265 §5.1.1: two-digit years 70-99 are 19xx, 00-69 are 20xx. */
-    private fun twoDigitYear(prefix: String): DateTimeFormatter = DateTimeFormatterBuilder()
-        .appendPattern(prefix)
-        .appendValueReduced(ChronoField.YEAR, 2, 2, 1970)
-        .appendPattern(" HH:mm:ss zzz")
-        .toFormatter(Locale.US)
+    private fun cookieDate(dayMonth: String, fourDigitYear: Boolean): DateTimeFormatter =
+        DateTimeFormatterBuilder()
+            .parseCaseInsensitive()
+            .appendPattern(dayMonth)
+            .apply {
+                if (fourDigitYear) appendValue(ChronoField.YEAR, 4)
+                else appendValueReduced(ChronoField.YEAR, 2, 2, 1970)
+            }
+            .appendPattern(" HH:mm:ss zzz")
+            .toFormatter(Locale.US)
 
     internal fun parseCookieDate(raw: String): Instant? {
-        val text = raw.trim().trim('"')
+        val unquoted = raw.trim().trim('"').trim()
+        // "Wednesday, 09-Nov-99 …" → "09-Nov-99 …"
+        val text = WEEKDAY_PREFIX.replace(unquoted, "").replace(Regex("\\s+"), " ")
         for (format in COOKIE_DATE_FORMATS) {
             try {
                 return ZonedDateTime.parse(text, format).toInstant()
@@ -179,4 +191,6 @@ object SetCookieParser {
         }
         return null
     }
+
+    private val WEEKDAY_PREFIX = Regex("^[A-Za-z]+,\\s*")
 }
