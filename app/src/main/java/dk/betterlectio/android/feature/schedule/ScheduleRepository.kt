@@ -114,7 +114,12 @@ class ScheduleRepository @Inject constructor(
         val student = session.currentStudent
             ?: return AppResult.Failure(AppError.Unauthorized)
 
-        if (student.isDemo || event.id.startsWith("local-private")) {
+        // A private appointment made in the app (demo or not yet in Lectio) has no lesson page:
+        // show what the student wrote, never demo lesson content.
+        if (event.id.startsWith("local-private")) {
+            return AppResult.Success(LessonDetail(eventId = event.id, title = event.title, note = event.notes))
+        }
+        if (student.isDemo) {
             return AppResult.Success(DemoData.lessonDetail(event))
         }
 

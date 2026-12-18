@@ -43,6 +43,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -75,6 +77,14 @@ fun PrivateEventSheet(
     onSave: () -> Unit,
 ) {
     var picker by remember { mutableStateOf<PickerTarget?>(null) }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    // Opening a picker closes the keyboard first, so the dialog isn't half hidden behind it.
+    fun openPicker(target: PickerTarget) {
+        keyboard?.hide()
+        focusManager.clearFocus(force = true)
+        picker = target
+    }
     val locale = LocalConfiguration.current.locales[0]
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -108,8 +118,8 @@ fun PrivateEventSheet(
                 time = form.startTime,
                 locale = locale,
                 enabled = !form.saving,
-                onPickDate = { picker = PickerTarget.START_DATE },
-                onPickTime = { picker = PickerTarget.START_TIME },
+                onPickDate = { openPicker(PickerTarget.START_DATE) },
+                onPickTime = { openPicker(PickerTarget.START_TIME) },
             )
             DateTimeRow(
                 label = stringResource(R.string.private_event_ends),
@@ -117,8 +127,8 @@ fun PrivateEventSheet(
                 time = form.endTime,
                 locale = locale,
                 enabled = !form.saving,
-                onPickDate = { picker = PickerTarget.END_DATE },
-                onPickTime = { picker = PickerTarget.END_TIME },
+                onPickDate = { openPicker(PickerTarget.END_DATE) },
+                onPickTime = { openPicker(PickerTarget.END_TIME) },
             )
 
             OutlinedTextField(

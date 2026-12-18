@@ -26,6 +26,7 @@ import dk.betterlectio.android.feature.review.ReviewPromptCoordinator
 import dk.betterlectio.android.feature.review.ReviewTrigger
 import dk.betterlectio.android.feature.schedule.LessonDetail
 import dk.betterlectio.android.feature.schedule.LessonDetailFallback
+import dk.betterlectio.android.feature.schedule.PRIVATE_EVENT_TEAM_TOKEN
 import dk.betterlectio.android.feature.schedule.PendingScheduleDate
 import dk.betterlectio.android.feature.schedule.PrivateEventIds
 import dk.betterlectio.android.feature.schedule.ScheduleDay
@@ -150,6 +151,10 @@ class ScheduleViewModel @Inject constructor(
     fun displayTitle(event: ScheduleEvent): String {
         // Prefer team hold code (e.g. "1x MA") so canonical-key resolution works;
         // fall back to title for private events / all-day without team.
+        // A local private appointment carries the 'Privat' token as its team: show its own title.
+        if (event.team.equals(PRIVATE_EVENT_TEAM_TOKEN, ignoreCase = true) && event.title.isNotBlank()) {
+            return event.title
+        }
         val key = event.team.ifBlank { event.title }
         return settings.displayNameForSubject(key, fallback = event.title.ifBlank { key })
     }
