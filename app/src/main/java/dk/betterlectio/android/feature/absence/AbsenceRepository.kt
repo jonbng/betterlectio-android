@@ -2,7 +2,6 @@ package dk.betterlectio.android.feature.absence
 
 import dk.betterlectio.android.core.cache.SimpleCache
 import dk.betterlectio.android.core.lectio.LectioClient
-import dk.betterlectio.android.core.lectio.scrape.SmartPostback
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
@@ -91,56 +90,68 @@ class AbsenceRepository @Inject constructor(
     }
 
     /**
-     * Flutter absence update: `fravaer_aarsag.aspx?elevid=&id=&atype=aa`
-     * fields: StudentReasonDD$dd, cancelStudentNote$tb
-     * target: savecancelapplyBtn$svbtn
+     * Lectio's own edit form for one registration: the school's cause options (value +
+     * label), the current choice and note. Read-only GET.
      */
-    suspend fun updateCause(registrationId: String, cause: String, note: String = ""): AppResult<Unit> {
-        if (session.currentStudent?.isDemo == true) {
-            val ok = demoAbsenceState.updateCause(registrationId, cause, note)
+    suspend fun loadCauseForm(registration: AbsenceRegistration): AppResult<AbsenceCauseForm> {
+        val student = session.currentStudent ?: return AppResult.Failure(AppError.Unauthorized)
+        if (student.isDemo) return AppResult.Success(demoAbsenceState.causeForm(registration.id))
+        val path = AbsenceCauseFormParser.editPath(student.studentId, registration.id)
+        return when (val page = client.get(path)) {
+            is AppResult.Failure -> page
+            is AppResult.Success -> AbsenceCauseFormParser.parse(page.data.body)
+                ?.let { AppResult.Success(it) }
+                ?: AppResult.Failure(AppError.Parsing(CAUSES_NOT_FOUND))
+        }
+    }
+
+    /**
+     * Save a cause through Lectio's edit form: fresh GET for the page state, then POST the
+     * whole form with the chosen option's [causeValue] (never its label) and [note].
+     * A timed-out POST surfaces as [AppError.WriteOutcomeUnknown]; callers must re-read
+     * before offering another try.
+     */
+    suspend fun updateCause(registrationId: String, causeValue: String, note: String = ""): AppResult<Unit> {
+        val student = session.currentStudent ?: return AppResult.Failure(AppError.Unauthorized)
+        if (student.isDemo) {
+            val ok = demoAbsenceState.updateCause(registrationId, causeValue, note)
             return if (ok) AppResult.Success(Unit)
             else AppResult.Failure(AppError.Unknown("Ukendt registrering: $registrationId"))
         }
-        val student = session.currentStudent ?: return AppResult.Failure(AppError.Unauthorized)
-        val path =
-            "fravaer_aarsag.aspx?elevid=${student.studentId}&id=$registrationId&atype=aa"
-        return when (val page = client.get(path)) {
-            is AppResult.Failure -> {
-                // Last-resort legacy list postback
-                client.postback(
-                    "subnav/fravaerelev_fravaersaarsager.aspx",
-                    "s\$m\$Content\$Content\$savecancelapplyBtn\$svbtn",
-                    mapOf(
-                        "s\$m\$Content\$Content\$StudentReasonDD\$dd" to cause,
-                        "s\$m\$Content\$Content\$cancelStudentNote\$tb" to note,
-                    ),
-                ).let {
-                    when (it) {
-                        is AppResult.Success -> AppResult.Success(Unit)
-                        is AppResult.Failure -> it
-                    }
-                }
-            }
-            is AppResult.Success -> {
-                val html = page.data.body
-                val resolved = SmartPostback.resolve(
-                    html = html,
-                    preferredTargets = listOf(
-                        "s\$m\$Content\$Content\$savecancelapplyBtn\$svbtn",
-                        "s\$m\$Content\$Content\$savebtn",
-                        "m\$Content\$Content\$savecancelapplyBtn\$svbtn",
-                    ),
-                    extra = mapOf(
-                        "s\$m\$Content\$Content\$StudentReasonDD\$dd" to cause,
-                        "s\$m\$Content\$Content\$cancelStudentNote\$tb" to note,
-                    ),
-                    nameContainsAny = listOf("save", "gem", "apply", "svbtn"),
+        val path = AbsenceCauseFormParser.editPath(student.studentId, registrationId)
+        val page = when (val res = client.get(path)) {
+            is AppResult.Failure -> return res
+            is AppResult.Success -> res.data.body
+        }
+        val form = AbsenceCauseFormParser.parse(page)
+            ?: return AppResult.Failure(AppError.Parsing(CAUSES_NOT_FOUND))
+        if (!form.hasOption(causeValue)) {
+            return AppResult.Failure(AppError.Parsing(CAUSE_NOT_AVAILABLE))
+        }
+        val fields = AbsenceCauseFormParser.postFields(form, causeValue, note)
+        return when (val post = client.postForm(path, fields)) {
+            is AppResult.Failure -> post
+            is AppResult.Success -> when (
+                val check = AbsenceCauseFormParser.checkSaveResponse(
+                    html = post.data.body,
+                    finalPath = post.data.finalUrl.encodedPath,
+                    sentValue = causeValue,
+                    sentNote = note,
                 )
-                when (val post = client.postForm(path, resolved.fields)) {
-                    is AppResult.Success -> AppResult.Success(Unit)
-                    is AppResult.Failure -> post
+            ) {
+                AbsenceCauseSaveCheck.Saved -> {
+                    cache.remove("absence_${student.studentId}")
+                    AppResult.Success(Unit)
                 }
+                is AbsenceCauseSaveCheck.Rejected ->
+                    AppResult.Failure(AppError.Parsing(check.message ?: CAUSE_REJECTED))
             }
         }
+    }
+
+    private companion object {
+        const val CAUSES_NOT_FOUND = "Lectio viste ingen fraværsårsager for den her registrering"
+        const val CAUSE_NOT_AVAILABLE = "Den valgte årsag findes ikke længere i Lectio. Åbn registreringen igen."
+        const val CAUSE_REJECTED = "Lectio gemte ikke årsagen"
     }
 }

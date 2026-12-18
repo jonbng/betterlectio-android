@@ -24,9 +24,47 @@ class DemoAbsenceState @Inject constructor() {
         registrations = AbsencePresentation.sortNewestFirst(registrations.toList()),
         attendanceAbsencePercent = DemoData.absence.attendanceAbsencePercent,
         writtenAbsencePercent = DemoData.absence.writtenAbsencePercent,
+        totals = DEMO_TOTALS,
     )
 
+    /** Demo edit form: the classic Lectio causes, value = label like most schools. */
+    fun causeForm(registrationId: String): AbsenceCauseForm {
+        val reg = registrations.firstOrNull { it.id == registrationId }
+        val options = AbsenceCauses.all.map { AbsenceCauseOption(value = it, label = it) }
+        return AbsenceCauseForm(
+            fields = emptyList(),
+            reasonFieldName = AbsenceCauseFormParser.DEFAULT_REASON_FIELD,
+            noteFieldName = AbsenceCauseFormParser.DEFAULT_NOTE_FIELD,
+            saveTarget = AbsenceCauseFormParser.DEFAULT_SAVE_TARGET,
+            options = options,
+            selectedValue = reg?.cause?.takeIf { cause -> options.any { it.value == cause } },
+            note = reg?.note.orEmpty(),
+        )
+    }
+
     fun registrations(): List<AbsenceRegistration> = registrations.toList()
+
+    private companion object {
+        /** Lectio-style "Samlet" row so the demo shows the limit ring and its sentence. */
+        val DEMO_TOTALS = AbsenceTotals(
+            regular = AbsenceMetricTotals(
+                periodPercent = 0.045,
+                periodAmount = AbsenceFraction(12.0, 267.0),
+                assessedPercent = 0.045,
+                assessedAmount = AbsenceFraction(12.0, 267.0),
+                yearPercent = 0.02,
+                yearAmount = AbsenceFraction(12.0, 610.0),
+            ),
+            written = AbsenceMetricTotals(
+                periodPercent = 0.02,
+                periodAmount = AbsenceFraction(1.5, 75.0),
+                assessedPercent = 0.02,
+                assessedAmount = AbsenceFraction(1.5, 75.0),
+                yearPercent = 0.009,
+                yearAmount = AbsenceFraction(1.5, 170.0),
+            ),
+        )
+    }
 
     /**
      * @return true if a registration was updated

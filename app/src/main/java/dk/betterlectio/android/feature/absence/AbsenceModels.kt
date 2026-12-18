@@ -116,7 +116,8 @@ data class SubjectAbsence(
 )
 
 /**
- * Lectio cause dropdown strings — must match Flutter [AbsenceCauses] names.
+ * The classic Lectio cause names. Only used for demo mode: real schools have their own
+ * values and labels, which come from Lectio's edit form ([AbsenceCauseFormParser]).
  */
 object AbsenceCauses {
     val all = listOf(
