@@ -65,6 +65,8 @@ import dk.betterlectio.android.ui.screens.homework.HomeworkScreen
 import dk.betterlectio.android.ui.screens.messages.MessagesScreen
 import dk.betterlectio.android.ui.screens.more.MoreScreen
 import dk.betterlectio.android.ui.screens.more.MoreViewModel
+import dk.betterlectio.android.ui.screens.more.PersonProfileRoute
+import dk.betterlectio.android.ui.screens.more.PersonRoute
 import dk.betterlectio.android.ui.screens.schedule.ScheduleScreen
 import kotlinx.coroutines.delay
 @Composable
@@ -175,7 +177,11 @@ private fun AuthenticatedShell(
     var homeworkScroll by remember { mutableIntStateOf(0) }
     var assignmentsScroll by remember { mutableIntStateOf(0) }
     var moreScroll by remember { mutableIntStateOf(0) }
-    var personRequest by remember { mutableStateOf<DirectoryEntity?>(null) }
+    // "Se klasse" from a person opened outside Mere: Mere opens that class's members.
+    var classRequest by remember { mutableStateOf<DirectoryEntity?>(null) }
+    // A person opened from another tab sits on that tab's stack: keep its tab highlighted.
+    val onPersonRoute = PersonRoute.isPersonRoute(currentDestination?.route)
+    val personOriginRoute = if (onPersonRoute) navController.previousBackStackEntry?.destination?.route else null
 
     // Zero content insets: child screens own status-bar handling via their TopAppBars.
     // Without this, the outer Scaffold (no topBar) pads the NavHost for the status bar,
@@ -188,9 +194,13 @@ private fun AuthenticatedShell(
                 tonalElevation = 0.dp,
             ) {
                 AppDestination.bottomBarItems.forEach { destination ->
-                    val selected = currentDestination
-                        ?.hierarchy
-                        ?.any { it.route == destination.route } == true
+                    val selected = if (onPersonRoute) {
+                        personOriginRoute == destination.route
+                    } else {
+                        currentDestination
+                            ?.hierarchy
+                            ?.any { it.route == destination.route } == true
+                    }
                     NavigationBarItem(
                         selected = selected,
                         onClick = {
@@ -200,7 +210,10 @@ private fun AuthenticatedShell(
                             if (destination == AppDestination.More) {
                                 moreScroll++
                             }
-                            if (selected) {
+                            if (selected && onPersonRoute) {
+                                // Reselecting the tab under an opened person goes back to the tab.
+                                navController.popBackStack()
+                            } else if (selected) {
                                 when (destination) {
                                     AppDestination.Schedule -> scheduleScroll++
                                     AppDestination.Messages -> messagesScroll++
@@ -279,7 +292,31 @@ private fun AuthenticatedShell(
                     ScheduleScreen(
                         scrollToTopToken = scheduleScroll,
                         onOpenPerson = { person ->
-                            personRequest = person
+                            // Stay on Skema's back stack: Back returns to the lesson and Mere is untouched.
+                            navController.navigate(PersonRoute.build(person))
+                        },
+                    )
+                }
+            }
+            composable(PersonRoute.PATTERN, arguments = PersonRoute.arguments) {
+                RemotePageGate(
+                    pageKey = RemotePageKeys.FINDSKEMA,
+                    onBack = { navController.popBackStack() },
+                ) {
+                    PersonProfileRoute(
+                        onBack = { navController.popBackStack() },
+                        onComposeToPerson = {
+                            // PendingComposeRecipient is already offered; Beskeder opens compose.
+                            navController.navigate(AppDestination.Messages.route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        onViewClass = { person ->
+                            classRequest = person
                             navController.navigate(AppDestination.More.route) {
                                 popUpTo(navController.graph.findStartDestination().id) {
                                     saveState = true
@@ -314,14 +351,14 @@ private fun AuthenticatedShell(
                     pageKey = RemotePageKeys.forMoreDestination(moreState.destination.name),
                     onBack = moreViewModel::back,
                     resetToken = moreScroll,
-                    forceReset = personRequest != null,
+                    forceReset = classRequest != null,
                     onReset = moreViewModel::popToRoot,
                 ) {
                     MoreScreen(
                         viewModel = moreViewModel,
                         scrollToTopToken = moreScroll,
-                        personToOpen = personRequest,
-                        onPersonOpened = { personRequest = null },
+                        classToOpen = classRequest,
+                        onClassOpened = { classRequest = null },
                         onComposeToPerson = {
                             // PendingComposeRecipient is already offered by MoreViewModel;
                             // switch tab so MessagesViewModel can open compose.

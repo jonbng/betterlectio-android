@@ -11,6 +11,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -34,10 +36,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.EntryPointAccessors
 import dk.betterlectio.android.R
 import dk.betterlectio.android.core.i18n.asString
+import dk.betterlectio.android.core.i18n.resolve
 import dk.betterlectio.android.feature.directory.DirectoryEntity
 import dk.betterlectio.android.feature.directory.DirectoryEntityKind
 import dk.betterlectio.android.feature.messages.MessageRecipient
 import dk.betterlectio.android.ui.components.AvatarRepositoryEntryPoint
+import dk.betterlectio.android.ui.components.ErrorBox
 import dk.betterlectio.android.ui.components.LectioImagePreviewDialog
 import dk.betterlectio.android.ui.components.LoadingBox
 import dk.betterlectio.android.ui.extension.ExtensionInviteSheet
@@ -49,8 +53,9 @@ import kotlinx.coroutines.launch
 fun MoreScreen(
     viewModel: MoreViewModel = hiltViewModel(),
     scrollToTopToken: Int = 0,
-    personToOpen: DirectoryEntity? = null,
-    onPersonOpened: () -> Unit = {},
+    /** "Se klasse" from a person opened in another tab: show that class's members. */
+    classToOpen: DirectoryEntity? = null,
+    onClassOpened: () -> Unit = {},
     onComposeToPerson: ((MessageRecipient) -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -64,6 +69,8 @@ fun MoreScreen(
     val scope = rememberCoroutineScope()
     var showExtensionInvite by remember { mutableStateOf(false) }
     var showProfilePictureEditor by remember { mutableStateOf(false) }
+    var confirmLogout by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
     var directoryPhotoPreviewUrl by remember { mutableStateOf<String?>(null) }
     var directoryPhotoPreviewName by remember { mutableStateOf<String?>(null) }
     val avatarRepo = remember {
@@ -115,21 +122,24 @@ fun MoreScreen(
     // Reselecting the More tab (or switching back to it after a sub-page visit)
     // always returns to the top-level menu and scrolls it into view.
     LaunchedEffect(scrollToTopToken) {
-        if (scrollToTopToken > 0 && personToOpen == null) {
+        if (scrollToTopToken > 0 && classToOpen == null) {
             viewModel.popToRoot()
             listState.animateScrollToItem(0)
         }
     }
 
-    LaunchedEffect(personToOpen) {
-        val person = personToOpen ?: return@LaunchedEffect
+    LaunchedEffect(classToOpen) {
+        val person = classToOpen ?: return@LaunchedEffect
         viewModel.navigate(MoreDestination.DIRECTORY)
-        if (person.kind == DirectoryEntityKind.STUDENT) {
-            viewModel.openStudentProfile(person)
-        } else {
-            viewModel.openPersonSchedule(person)
-        }
-        onPersonOpened()
+        viewModel.openPersonClass(person)
+        onClassOpened()
+    }
+
+    // Every section's messages (save results, failed reloads with data on screen) end up here.
+    LaunchedEffect(state.message) {
+        val message = state.message ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message.resolve(context))
+        viewModel.consumeMessage(message)
     }
 
     Scaffold(
@@ -152,7 +162,7 @@ fun MoreScreen(
                             state.destination == MoreDestination.GRADES -> stringResource(R.string.more_grades)
                             state.destination == MoreDestination.ABSENCE -> stringResource(R.string.more_absence)
                             state.destination == MoreDestination.DIRECTORY -> stringResource(R.string.more_directory)
-                            state.destination == MoreDestination.ROOMS -> stringResource(R.string.more_rooms)
+                            state.destination == MoreDestination.ROOMS -> stringResource(R.string.more_free_rooms)
                             state.destination == MoreDestination.STUDIEKORT -> stringResource(R.string.more_studiekort)
                             state.destination == MoreDestination.PLANS -> stringResource(R.string.more_plans)
                             state.destination == MoreDestination.MODULE_STATS -> stringResource(R.string.more_module_stats)
@@ -160,6 +170,10 @@ fun MoreScreen(
                             state.destination == MoreDestination.TERM -> stringResource(R.string.more_term)
                             state.destination == MoreDestination.SETTINGS -> stringResource(R.string.more_settings)
                             state.destination == MoreDestination.REFERRAL -> stringResource(R.string.more_referral)
+                            state.destination == MoreDestination.SUBJECT_COLORS ->
+                                stringResource(R.string.settings_subject_colors)
+                            state.destination == MoreDestination.NOTIF_HISTORY ->
+                                stringResource(R.string.settings_notif_history)
                             else -> stringResource(R.string.tab_more)
                         },
                     )
@@ -176,6 +190,7 @@ fun MoreScreen(
                 },
             )
         },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
         when (state.destination) {
             MoreDestination.ROOT -> MoreRoot(
@@ -190,11 +205,18 @@ fun MoreScreen(
                 onOpenExtensionInvite = { showExtensionInvite = true },
                 onEditProfilePicture = { showProfilePictureEditor = true },
                 onOpenFeedback = viewModel::openFeedback,
-                onLogout = viewModel::logout,
+                onLogout = { confirmLogout = true },
             )
             MoreDestination.GRADES -> {
                 if (state.loading) LoadingBox(Modifier.padding(padding))
-                else if (state.gradeDetail != null) {
+                else if (state.gradeDetail == null && state.gradesReport == null) {
+                    // Never "Ingen karakterer fundet" for a load that failed or hasn't run.
+                    if (state.error != null) {
+                        ErrorBox(state.error, onRetry = viewModel::retry, modifier = Modifier.padding(padding))
+                    } else {
+                        LoadingBox(Modifier.padding(padding))
+                    }
+                } else if (state.gradeDetail != null) {
                     GradesDetailContent(
                         detail = state.gradeDetail!!,
                         listState = listState,
@@ -212,12 +234,20 @@ fun MoreScreen(
                 }
             }
             MoreDestination.ABSENCE -> {
+                val absenceLimit by viewModel.absenceLimit.collectAsStateWithLifecycle()
                 AbsenceScreenContent(
                     loading = state.loading,
                     overview = state.absence,
-                    causes = viewModel.absenceCauses,
+                    error = state.error,
+                    limitPercent = absenceLimit,
+                    editor = state.absenceEditor,
                     displaySubject = viewModel::displayNameForSubject,
-                    onSaveCause = viewModel::updateAbsenceCause,
+                    onRetry = viewModel::retry,
+                    onSetLimit = viewModel::setAbsenceLimit,
+                    onEdit = viewModel::openAbsenceEditor,
+                    onRetryEditor = viewModel::retryAbsenceEditor,
+                    onCloseEditor = viewModel::closeAbsenceEditor,
+                    onSaveCause = viewModel::saveAbsenceCause,
                     modifier = Modifier.padding(padding),
                 )
             }
@@ -235,12 +265,13 @@ fun MoreScreen(
                 state = state,
                 padding = padding,
                 onEditProfilePicture = { showProfilePictureEditor = true },
+                onRetry = viewModel::retry,
             )
             MoreDestination.PLANS -> PlansContent(state, viewModel, listState, padding)
             MoreDestination.QUESTIONNAIRES -> QuestionnairesContent(
                 modifier = Modifier.padding(padding),
             )
-            MoreDestination.MODULE_STATS -> ModuleStatsContent(state, listState, padding)
+            MoreDestination.MODULE_STATS -> ModuleStatsContent(state, listState, padding, viewModel::retry)
             MoreDestination.TERM -> TermContent(state, viewModel, listState, padding)
             MoreDestination.SETTINGS -> SettingsContent(
                 state = state,
@@ -249,6 +280,8 @@ fun MoreScreen(
                 padding = padding,
                 onOpenExtensionInvite = { showExtensionInvite = true },
             )
+            MoreDestination.SUBJECT_COLORS -> SubjectColorsContent(viewModel, listState, padding)
+            MoreDestination.NOTIF_HISTORY -> NotificationHistoryContent(viewModel, listState, padding)
             MoreDestination.REFERRAL -> ReferralScreenContent(
                 padding = padding,
                 listState = listState,
@@ -280,6 +313,24 @@ fun MoreScreen(
                 onOpenProfilePicture = { showProfilePictureEditor = true },
             )
         }
+    }
+
+    state.absenceSaveProblem?.let { problem ->
+        AbsenceSaveProblemDialog(problem = problem, onDismiss = viewModel::dismissAbsenceSaveProblem)
+    }
+
+    if (confirmLogout) {
+        ConfirmDialog(
+            title = stringResource(R.string.logout_confirm_title),
+            text = stringResource(R.string.logout_confirm_body),
+            confirmLabel = stringResource(R.string.action_logout),
+            destructive = true,
+            onConfirm = {
+                confirmLogout = false
+                viewModel.logout()
+            },
+            onDismiss = { confirmLogout = false },
+        )
     }
 
     if (showExtensionInvite) {

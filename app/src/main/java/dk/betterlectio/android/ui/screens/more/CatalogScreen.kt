@@ -54,6 +54,8 @@ import dagger.hilt.android.EntryPointAccessors
 import dk.betterlectio.android.R
 import dk.betterlectio.android.feature.directory.DirectoryEntity
 import dk.betterlectio.android.feature.directory.DirectoryEntityKind
+import dk.betterlectio.android.feature.directory.labelRes
+import dk.betterlectio.android.feature.directory.pluralLabelRes
 import dk.betterlectio.android.feature.messages.MessageRecipient
 import dk.betterlectio.android.feature.settings.CalendarStyle
 import dk.betterlectio.android.ui.components.AppListDivider
@@ -64,6 +66,7 @@ import dk.betterlectio.android.ui.components.AvatarRepositoryEntryPoint
 import dk.betterlectio.android.ui.components.DetailSheetHeader
 import dk.betterlectio.android.ui.components.DetailSheetPadding
 import dk.betterlectio.android.ui.components.EmptyBox
+import dk.betterlectio.android.ui.components.ErrorBox
 import dk.betterlectio.android.ui.components.InitialsAvatar
 import dk.betterlectio.android.ui.components.LectioImagePreviewDialog
 import dk.betterlectio.android.ui.components.LoadingBox
@@ -133,13 +136,7 @@ internal fun PersonActionsSheet(
                     DetailSheetHeader(
                         title = entity.name,
                         subtitle = entity.subtitle,
-                        meta = when (entity.kind) {
-                            DirectoryEntityKind.STUDENT ->
-                                stringResource(R.string.directory_person_kind_student)
-                            DirectoryEntityKind.TEACHER ->
-                                stringResource(R.string.directory_person_kind_teacher)
-                            else -> entity.kind.name.lowercase().replaceFirstChar { it.uppercase() }
-                        },
+                        meta = stringResource(entity.kind.labelRes()),
                     )
                 }
 
@@ -248,7 +245,7 @@ internal fun DirectoryEntityRow(
     ) {
         AppListPrimary(entity.name, emphasized = true)
         val meta = listOfNotNull(
-            entity.kind.name.lowercase().replaceFirstChar { it.uppercase() },
+            stringResource(entity.kind.labelRes()),
             entity.subtitle,
         ).joinToString(" · ")
         if (meta.isNotBlank()) AppListSecondary(meta)
@@ -345,7 +342,9 @@ internal fun CatalogContent(
             }
             state.directoryParent != null -> {
                 if (state.loading) LoadingBox()
-                else LazyColumn(
+                else if (state.error != null && state.directoryMembers.isEmpty()) {
+                    ErrorBox(state.error, onRetry = viewModel::retry)
+                } else LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                 ) {
@@ -390,7 +389,7 @@ internal fun CatalogContent(
                             ) {
                                 AppListPrimary(e.name, emphasized = true)
                                 val meta = listOfNotNull(
-                                    e.kind.name.lowercase().replaceFirstChar { c -> c.uppercase() },
+                                    stringResource(e.kind.labelRes()),
                                     e.subtitle,
                                 ).joinToString(" · ")
                                 if (meta.isNotBlank()) AppListSecondary(meta)
@@ -426,7 +425,7 @@ internal fun CatalogContent(
                                 selected = state.directoryKind == kind,
                                 onClick = { viewModel.onDirectoryKind(kind) },
                                 label = {
-                                    Text(kind.name.lowercase().replaceFirstChar { it.uppercase() })
+                                    Text(stringResource(kind.pluralLabelRes()))
                                 },
                             )
                         }
@@ -436,7 +435,9 @@ internal fun CatalogContent(
                         thickness = 0.5.dp,
                     )
                     if (state.loading) LoadingBox()
-                    else if (state.directory.isEmpty()) {
+                    else if (state.error != null && state.directory.isEmpty()) {
+                        ErrorBox(state.error, onRetry = viewModel::retry)
+                    } else if (state.directory.isEmpty()) {
                         EmptyBox(
                             text = stringResource(R.string.empty_directory),
                             description = stringResource(R.string.empty_directory_hint),

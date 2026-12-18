@@ -28,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dk.betterlectio.android.R
+import dk.betterlectio.android.core.i18n.httpStatus
 import dk.betterlectio.android.core.result.AppError
 
 @Composable
@@ -47,7 +48,9 @@ fun ErrorBox(
         AppError.Offline -> stringResource(R.string.error_offline)
         AppError.SessionExpired, AppError.Unauthorized -> stringResource(R.string.error_session_expired)
         AppError.RobotDetection -> stringResource(R.string.error_robot)
-        is AppError.Network -> error.message ?: stringResource(R.string.error_generic)
+        is AppError.Network -> httpStatus(error.message)?.let { stringResource(R.string.error_http, it) }
+            ?: error.message
+            ?: stringResource(R.string.error_generic)
         is AppError.Parsing -> error.message
         is AppError.Unknown -> error.message ?: stringResource(R.string.error_generic)
         is AppError.WriteOutcomeUnknown -> stringResource(R.string.error_write_outcome_unknown)

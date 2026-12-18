@@ -411,7 +411,10 @@
 
     <string name="grades_notes">Noter</string>
     <string name="grades_no_notes">Ingen noter</string>
-    <string name="grades_notes_count">%1$d noter</string>
+    <plurals name="grades_notes_count">
+        <item quantity="one">%1$d note</item>
+        <item quantity="other">%1$d noter</item>
+    </plurals>
 
     <string name="directory_members_of">Medlemmer af %1$s</string>
     <string name="directory_no_members">Ingen medlemmer fundet</string>
@@ -485,19 +488,19 @@
     <string name="module_stats_teaching_line">Undervisning: %1$s afholdt · %2$s planlagt</string>
     <string name="module_stats_other_line">Anden aktivitet: %1$s afholdt · %2$s planlagt</string>
 
-    <string name="msg_cache_cleared">Cache ryddet</string>
+    <string name="msg_cache_cleared">Cachen er ryddet</string>
     <string name="msg_absence_cause_updated">Årsag opdateret: %1$s</string>
     <string name="msg_absence_cause_history">Fraværsårsag opdateret: %1$s</string>
     <string name="msg_subject_name_saved">Fagnavn gemt</string>
     <string name="msg_notif_history_cleared">Notifikationshistorik ryddet</string>
-    <string name="msg_supabase_not_configured">Supabase ikke konfigureret. Lokale fagfarver bruges</string>
-    <string name="msg_no_remote_subject_mapping">Ingen remote fagmapping fundet</string>
+    <string name="msg_supabase_not_configured">Fagfarver er kun gemt på telefonen</string>
+    <string name="msg_no_remote_subject_mapping">Der var ingen fag at hente</string>
     <string name="msg_subjects_synced">Fagfarver synkroniseret (%1$d)</string>
 
-    <string name="error_invalid_login">Login ugyldigt</string>
-    <string name="error_missing_cookies">Manglende cookies</string>
+    <string name="error_invalid_login">Du er blevet logget ud</string>
+    <string name="error_missing_cookies">Du er blevet logget ud</string>
     <string name="error_robot_triggered">Robot-detektion udløst</string>
-    <string name="error_http">HTTP %1$d</string>
+    <string name="error_http">Noget gik galt (fejl %1$d)</string>
     <string name="error_network">Netværksfejl</string>
 
     <string name="notif_channel_name">BetterLectio</string>
@@ -690,4 +693,62 @@
     <string name="login_schools_offline_hint">Vi skal bruge internet for at hente skolerne. Du kan godt prøve demoen imens.</string>
     <string name="login_schools_error_title">Kunne ikke hente skolerne</string>
     <string name="login_schools_error_hint">Prøv igen om lidt. Du kan godt prøve demoen imens.</string>
+    <!-- Mere overhaul -->
+    <string name="absence_cause_saved">Fraværsårsagen er gemt</string>
+    <string name="absence_save_failed_title">Årsagen blev ikke gemt</string>
+    <string name="absence_save_unknown_title">Tjek fraværet</string>
+    <string name="absence_save_unknown_body">Vi er ikke sikre på, om årsagen blev gemt. Tjek fraværet, før du prøver igen.</string>
+    <string name="absence_discard_title">Kassér ændringer?</string>
+    <string name="absence_discard_confirm">Kassér</string>
+    <string name="absence_discard_keep">Fortsæt</string>
+    <string name="absence_causes_loading">Henter skolens årsager fra Lectio…</string>
+    <string name="absence_causes_failed">Kunne ikke hente årsagerne fra Lectio</string>
+    <string name="absence_stat_amount">Fravær i alt</string>
+    <plurals name="absence_unit_modules">
+        <item quantity="one">%1$s modul</item>
+        <item quantity="other">%1$s moduler</item>
+    </plurals>
+    <plurals name="absence_unit_hours">
+        <item quantity="one">%1$s time</item>
+        <item quantity="other">%1$s timer</item>
+    </plurals>
+    <string name="absence_limit_chip">Din grænse: %1$s %%</string>
+    <string name="absence_limit_edit_title">Din fraværsgrænse</string>
+    <string name="absence_limit_note">Din skole kan have en anden grænse – den gemmes kun på telefonen</string>
+    <string name="absence_limit_value">%1$s %%</string>
+    <string name="absence_limit_reset">Brug 10 %%</string>
+    <string name="absence_limit_ring_cd">%1$s fravær. Din grænse er %2$s.</string>
+    <plurals name="absence_limit_room">
+        <item quantity="one">Du har plads til %1$d modul mere i år</item>
+        <item quantity="other">Du har plads til %1$d moduler mere i år</item>
+    </plurals>
+    <string name="absence_limit_just_under">Lige under din grænse – næste fravær tager dig over</string>
+    <plurals name="absence_limit_over">
+        <item quantity="one">Over din grænse. %1$d modul uden fravær bringer dig under igen</item>
+        <item quantity="other">Over din grænse. %1$d moduler uden fravær bringer dig under igen</item>
+    </plurals>
+    <string name="absence_limit_over_year">Over din grænse. Resten af året er ikke nok til at komme under igen</string>
+    <string name="directory_kind_class">Klasse</string>
+    <string name="directory_kind_hold">Hold</string>
+    <string name="directory_kind_room">Lokale</string>
+    <string name="directory_kind_group">Gruppe</string>
+    <string name="directory_kind_resource">Ressource</string>
+    <string name="directory_kind_other">Andet</string>
+    <string name="more_free_rooms">Ledige lokaler</string>
+    <string name="rooms_empty">Ingen lokaler fundet</string>
+    <string name="module_stats_empty">Intet modulregnskab endnu</string>
+    <string name="module_stats_empty_hint">Lectio har ikke lavet et modulregnskab til dig endnu.</string>
+    <string name="term_switched">Årgang skiftet til %1$s</string>
+    <string name="term_single_hint">Lectio viser kun ét skoleår for dig, så der er ikke noget at skifte til.</string>
+    <string name="term_locked_hint">Lectio lader dig ikke skifte årgang lige nu.</string>
+    <string name="term_switching">Skifter årgang…</string>
+    <plurals name="settings_notif_history_count">
+        <item quantity="one">%1$d hændelse</item>
+        <item quantity="other">%1$d hændelser</item>
+    </plurals>
+    <string name="logout_confirm_title">Log ud?</string>
+    <string name="logout_confirm_body">Du skal logge ind med MitID igen.</string>
+    <string name="clear_cache_confirm_title">Ryd cache?</string>
+    <string name="clear_cache_confirm_body">Du bliver ikke logget ud.</string>
+    <string name="link_open_failed">Kunne ikke åbne linket</string>
 </resources>

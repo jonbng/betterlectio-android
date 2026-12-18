@@ -413,7 +413,10 @@
 
     <string name="grades_notes">Notes</string>
     <string name="grades_no_notes">No notes</string>
-    <string name="grades_notes_count">%1$d notes</string>
+    <plurals name="grades_notes_count">
+        <item quantity="one">%1$d note</item>
+        <item quantity="other">%1$d notes</item>
+    </plurals>
 
     <string name="directory_members_of">Members of %1$s</string>
     <string name="directory_no_members">No members found</string>
@@ -487,19 +490,19 @@
     <string name="module_stats_teaching_line">Teaching: %1$s held · %2$s planned</string>
     <string name="module_stats_other_line">Other activity: %1$s held · %2$s planned</string>
 
-    <string name="msg_cache_cleared">Cache cleared</string>
+    <string name="msg_cache_cleared">The cache is cleared</string>
     <string name="msg_absence_cause_updated">Cause updated: %1$s</string>
     <string name="msg_absence_cause_history">Absence cause updated: %1$s</string>
     <string name="msg_subject_name_saved">Subject name saved</string>
     <string name="msg_notif_history_cleared">Notification history cleared</string>
-    <string name="msg_supabase_not_configured">Supabase not configured. Using local subject colors</string>
-    <string name="msg_no_remote_subject_mapping">No remote subject mapping found</string>
+    <string name="msg_supabase_not_configured">Subject colours are only saved on this phone</string>
+    <string name="msg_no_remote_subject_mapping">There were no subjects to fetch</string>
     <string name="msg_subjects_synced">Subject colors synced (%1$d)</string>
 
-    <string name="error_invalid_login">Invalid login</string>
-    <string name="error_missing_cookies">Missing cookies</string>
+    <string name="error_invalid_login">You’ve been logged out</string>
+    <string name="error_missing_cookies">You’ve been logged out</string>
     <string name="error_robot_triggered">Robot detection triggered</string>
-    <string name="error_http">HTTP %1$d</string>
+    <string name="error_http">Something went wrong (error %1$d)</string>
     <string name="error_network">Network error</string>
 
     <string name="notif_channel_name">BetterLectio</string>
@@ -692,4 +695,62 @@
     <string name="login_schools_offline_hint">We need internet to load the schools. You can try the demo in the meantime.</string>
     <string name="login_schools_error_title">Couldn\'t load the schools</string>
     <string name="login_schools_error_hint">Try again in a moment. You can try the demo in the meantime.</string>
+    <!-- Mere overhaul -->
+    <string name="absence_cause_saved">Absence reason saved</string>
+    <string name="absence_save_failed_title">The reason wasn’t saved</string>
+    <string name="absence_save_unknown_title">Check your absence</string>
+    <string name="absence_save_unknown_body">We’re not sure the reason was saved. Check your absence before you try again.</string>
+    <string name="absence_discard_title">Discard changes?</string>
+    <string name="absence_discard_confirm">Discard</string>
+    <string name="absence_discard_keep">Keep editing</string>
+    <string name="absence_causes_loading">Loading your school’s reasons from Lectio…</string>
+    <string name="absence_causes_failed">Couldn’t load the reasons from Lectio</string>
+    <string name="absence_stat_amount">Total absence</string>
+    <plurals name="absence_unit_modules">
+        <item quantity="one">%1$s module</item>
+        <item quantity="other">%1$s modules</item>
+    </plurals>
+    <plurals name="absence_unit_hours">
+        <item quantity="one">%1$s hour</item>
+        <item quantity="other">%1$s hours</item>
+    </plurals>
+    <string name="absence_limit_chip">Your limit: %1$s %%</string>
+    <string name="absence_limit_edit_title">Your absence limit</string>
+    <string name="absence_limit_note">Your school may use a different limit – it’s only saved on this phone</string>
+    <string name="absence_limit_value">%1$s %%</string>
+    <string name="absence_limit_reset">Use 10 %%</string>
+    <string name="absence_limit_ring_cd">%1$s absence. Your limit is %2$s.</string>
+    <plurals name="absence_limit_room">
+        <item quantity="one">You can miss %1$d more module this year</item>
+        <item quantity="other">You can miss %1$d more modules this year</item>
+    </plurals>
+    <string name="absence_limit_just_under">Just under your limit – the next absence takes you over</string>
+    <plurals name="absence_limit_over">
+        <item quantity="one">Over your limit. %1$d module without absence brings you back under</item>
+        <item quantity="other">Over your limit. %1$d modules without absence bring you back under</item>
+    </plurals>
+    <string name="absence_limit_over_year">Over your limit. The rest of the year isn’t enough to get back under</string>
+    <string name="directory_kind_class">Class</string>
+    <string name="directory_kind_hold">Team</string>
+    <string name="directory_kind_room">Room</string>
+    <string name="directory_kind_group">Group</string>
+    <string name="directory_kind_resource">Resource</string>
+    <string name="directory_kind_other">Other</string>
+    <string name="more_free_rooms">Free rooms</string>
+    <string name="rooms_empty">No rooms found</string>
+    <string name="module_stats_empty">No module report yet</string>
+    <string name="module_stats_empty_hint">Lectio hasn’t made a module report for you yet.</string>
+    <string name="term_switched">Switched to %1$s</string>
+    <string name="term_single_hint">Lectio only shows one school year for you, so there’s nothing to switch to.</string>
+    <string name="term_locked_hint">Lectio doesn’t let you switch year right now.</string>
+    <string name="term_switching">Switching year…</string>
+    <plurals name="settings_notif_history_count">
+        <item quantity="one">%1$d event</item>
+        <item quantity="other">%1$d events</item>
+    </plurals>
+    <string name="logout_confirm_title">Log out?</string>
+    <string name="logout_confirm_body">You’ll need to log in with MitID again.</string>
+    <string name="clear_cache_confirm_title">Clear cache?</string>
+    <string name="clear_cache_confirm_body">You won’t be logged out.</string>
+    <string name="link_open_failed">Couldn’t open the link</string>
 </resources>

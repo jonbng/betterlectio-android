@@ -1,5 +1,6 @@
 package dk.betterlectio.android.ui.screens.more
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -31,7 +32,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -52,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -60,7 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dk.betterlectio.android.R
-import dk.betterlectio.android.core.i18n.asString
+import dk.betterlectio.android.core.i18n.UiText
 import dk.betterlectio.android.feature.settings.AppLanguage
 import dk.betterlectio.android.feature.settings.AppearanceMode
 import dk.betterlectio.android.feature.settings.CalendarStyle
@@ -69,6 +73,7 @@ import dk.betterlectio.android.ui.components.AppListDivider
 import dk.betterlectio.android.ui.components.AppListPrimary
 import dk.betterlectio.android.ui.components.AppListRow
 import dk.betterlectio.android.ui.components.AppListSecondary
+import dk.betterlectio.android.ui.components.EmptyBox
 import dk.betterlectio.android.ui.components.SectionHeader
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -235,9 +240,9 @@ internal fun SettingsContent(
     val notifHomeworkReminder by viewModel.notifHomeworkReminder.collectAsStateWithLifecycle()
     val notifLiveLesson by viewModel.notifLiveLesson.collectAsStateWithLifecycle()
     val disableSignature by viewModel.disableSignature.collectAsStateWithLifecycle()
-    val lessonMappings by viewModel.lessonMappings.collectAsStateWithLifecycle()
     val notificationHistory by viewModel.notificationHistory.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var confirmClearCache by remember { mutableStateOf(false) }
     LazyColumn(
         state = listState,
         modifier = Modifier
@@ -340,80 +345,9 @@ internal fun SettingsContent(
         }
 
         item {
-            SectionHeader(stringResource(R.string.settings_subject_colors))
-            Text(
-                stringResource(R.string.settings_subject_colors_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-        }
-        // lessonMappings subscription keeps rows live after sync
-        @Suppress("UNUSED_EXPRESSION")
-        lessonMappings
-        val subjects = viewModel.availableSubjects()
-        items(subjects, key = { it.code }) { subject ->
-            val accent = Color(viewModel.colorForSubject(subject.code))
-            val customized = viewModel.hasSubjectOverride(subject.code)
-            val canEdit = subject.mappingId != null ||
-                lessonMappings.containsKey(subject.code)
-            AppListRow(
-                onClick = if (canEdit) {
-                    { viewModel.openSubjectEditor(subject.code) }
-                } else {
-                    null
-                },
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Box(
-                        Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(accent.copy(alpha = 0.15f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            Modifier
-                                .size(14.dp)
-                                .clip(CircleShape)
-                                .background(accent),
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        AppListPrimary(subject.name, emphasized = true)
-                        if (customized) {
-                            AppListSecondary(stringResource(R.string.settings_subject_customized))
-                        } else {
-                            AppListSecondary(subject.code.uppercase())
-                        }
-                    }
-                    Box(
-                        Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(accent)
-                            .border(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant,
-                                CircleShape,
-                            ),
-                    )
-                }
-            }
-            AppListDivider()
-        }
-        item {
-            val hasAnyCustom = subjects.any { viewModel.hasSubjectOverride(it.code) }
-            TextButton(
-                onClick = viewModel::resetAllSubjects,
-                enabled = hasAnyCustom,
-                modifier = Modifier.padding(horizontal = 8.dp),
-            ) {
-                Text(stringResource(R.string.settings_subject_reset_all))
+            AppListRow(onClick = { viewModel.navigate(MoreDestination.SUBJECT_COLORS) }) {
+                AppListPrimary(stringResource(R.string.settings_subject_colors), emphasized = true)
+                AppListSecondary(stringResource(R.string.settings_subject_colors_hint), maxLines = 2)
             }
             AppListDivider()
         }
@@ -501,30 +435,22 @@ internal fun SettingsContent(
             AppListDivider()
         }
 
-        item { SectionHeader(stringResource(R.string.settings_notif_history)) }
-        if (notificationHistory.isEmpty()) {
-            item {
-                Text(
-                    stringResource(R.string.settings_notif_history_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        item {
+            AppListRow(onClick = { viewModel.navigate(MoreDestination.NOTIF_HISTORY) }) {
+                AppListPrimary(stringResource(R.string.settings_notif_history), emphasized = true)
+                AppListSecondary(
+                    if (notificationHistory.isEmpty()) {
+                        stringResource(R.string.settings_notif_history_empty)
+                    } else {
+                        pluralStringResource(
+                            R.plurals.settings_notif_history_count,
+                            notificationHistory.size,
+                            notificationHistory.size,
+                        )
+                    },
                 )
             }
-        } else {
-            items(notificationHistory.take(10)) { entry ->
-                val text = entry.substringAfter('|', entry)
-                AppListRow { AppListSecondary(text, maxLines = 3) }
-                AppListDivider()
-            }
-            item {
-                TextButton(
-                    onClick = viewModel::clearNotificationHistory,
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                ) {
-                    Text(stringResource(R.string.settings_notif_history_clear))
-                }
-            }
+            AppListDivider()
         }
 
         item { SectionHeader(stringResource(R.string.settings_section_data)) }
@@ -538,18 +464,18 @@ internal fun SettingsContent(
             AppListDivider()
             AppListRow(
                 onClick = {
-                    context.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse(viewModel.privacyPolicyUrl)),
-                    )
+                    try {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(viewModel.privacyPolicyUrl)),
+                        )
+                    } catch (_: ActivityNotFoundException) {
+                        // No browser (kiosk / work profile): say so instead of crashing.
+                        viewModel.showMessage(UiText.Res(R.string.link_open_failed))
+                    }
                 },
             ) {
                 AppListPrimary(stringResource(R.string.settings_privacy), emphasized = true)
                 AppListSecondary(viewModel.privacyPolicyUrl, maxLines = 1)
-            }
-            AppListDivider()
-            AppListRow(onClick = viewModel::pullSubjectSync) {
-                AppListPrimary(stringResource(R.string.settings_sync_subjects), emphasized = true)
-                AppListSecondary(stringResource(R.string.settings_sync_subjects_hint))
             }
             AppListDivider()
             AppListRow(
@@ -571,7 +497,7 @@ internal fun SettingsContent(
             }
             AppListDivider()
             AppListRow(
-                onClick = viewModel::clearCache,
+                onClick = { confirmClearCache = true },
                 leading = {
                     Icon(
                         Icons.Default.Delete,
@@ -582,14 +508,158 @@ internal fun SettingsContent(
             ) {
                 AppListPrimary(stringResource(R.string.settings_clear_cache), emphasized = true)
             }
-            state.message?.let {
-                Text(
-                    it.asString(),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(16.dp),
-                )
-            }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (confirmClearCache) {
+        ConfirmDialog(
+            title = stringResource(R.string.clear_cache_confirm_title),
+            text = stringResource(R.string.clear_cache_confirm_body),
+            confirmLabel = stringResource(R.string.settings_clear_cache),
+            onConfirm = {
+                confirmClearCache = false
+                viewModel.clearCache()
+            },
+            onDismiss = { confirmClearCache = false },
+        )
+    }
+}
+
+/** Settings → Fag: names and colours per subject, sync and reset. */
+@Composable
+internal fun SubjectColorsContent(
+    viewModel: MoreViewModel,
+    listState: LazyListState,
+    padding: PaddingValues,
+) {
+    val lessonMappings by viewModel.lessonMappings.collectAsStateWithLifecycle()
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(padding),
+    ) {
+        item {
+            Text(
+                stringResource(R.string.settings_subject_colors_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+            AppListRow(onClick = viewModel::pullSubjectSync) {
+                AppListPrimary(stringResource(R.string.settings_sync_subjects), emphasized = true)
+                AppListSecondary(stringResource(R.string.settings_sync_subjects_hint))
+            }
+            AppListDivider()
+        }
+        @Suppress("UNUSED_EXPRESSION")
+        lessonMappings
+        val subjects = viewModel.availableSubjects()
+        items(subjects, key = { it.code }) { subject ->
+            val accent = Color(viewModel.colorForSubject(subject.code))
+            val customized = viewModel.hasSubjectOverride(subject.code)
+            val canEdit = subject.mappingId != null ||
+                lessonMappings.containsKey(subject.code)
+            AppListRow(
+                onClick = if (canEdit) {
+                    { viewModel.openSubjectEditor(subject.code) }
+                } else {
+                    null
+                },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Box(
+                        Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(accent.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(14.dp)
+                                .clip(CircleShape)
+                                .background(accent),
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        AppListPrimary(subject.name, emphasized = true)
+                        if (customized) {
+                            AppListSecondary(stringResource(R.string.settings_subject_customized))
+                        } else {
+                            AppListSecondary(subject.code.uppercase())
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(accent)
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant,
+                                CircleShape,
+                            ),
+                    )
+                }
+            }
+            AppListDivider()
+        }
+        item {
+            val hasAnyCustom = subjects.any { viewModel.hasSubjectOverride(it.code) }
+            TextButton(
+                onClick = viewModel::resetAllSubjects,
+                enabled = hasAnyCustom,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            ) {
+                Text(stringResource(R.string.settings_subject_reset_all))
+            }
+            AppListDivider()
+        }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+/** Settings → Notifikationshistorik. */
+@Composable
+internal fun NotificationHistoryContent(
+    viewModel: MoreViewModel,
+    listState: LazyListState,
+    padding: PaddingValues,
+) {
+    val notificationHistory by viewModel.notificationHistory.collectAsStateWithLifecycle()
+    if (notificationHistory.isEmpty()) {
+        EmptyBox(
+            text = stringResource(R.string.settings_notif_history_empty),
+            icon = Icons.Outlined.NotificationsNone,
+            modifier = Modifier.padding(padding),
+        )
+        return
+    }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(padding),
+    ) {
+        items(notificationHistory) { entry ->
+            val text = entry.substringAfter('|', entry)
+            AppListRow { AppListSecondary(text, maxLines = 3) }
+            AppListDivider()
+        }
+        item {
+            TextButton(
+                onClick = viewModel::clearNotificationHistory,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            ) {
+                Text(stringResource(R.string.settings_notif_history_clear))
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
     }
 }

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.outlined.Assignment
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.DoorFront
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Grade
@@ -178,17 +179,11 @@ internal fun MoreRoot(
             CatalogGrid(onOpenCatalogKind = onOpenCatalogKind)
         }
         item { SectionHeader(stringResource(R.string.more_section_find)) }
+        // Katalog is the grid above; this is the live "which rooms are free" list.
         item {
             MoreLink(
-                icon = Icons.Default.People,
-                title = stringResource(R.string.more_directory),
-                onClick = { onNavigate(MoreDestination.DIRECTORY) },
-            )
-        }
-        item {
-            MoreLink(
-                icon = Icons.Default.CalendarMonth,
-                title = stringResource(R.string.more_rooms),
+                icon = Icons.Default.DoorFront,
+                title = stringResource(R.string.more_free_rooms),
                 onClick = { onNavigate(MoreDestination.ROOMS) },
             )
         }

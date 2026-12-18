@@ -52,8 +52,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import dk.betterlectio.android.R
-import dk.betterlectio.android.core.i18n.asString
 import dk.betterlectio.android.feature.studiekort.StudentCard
+import dk.betterlectio.android.ui.components.ErrorBox
 import dk.betterlectio.android.ui.components.LoadingBox
 
 @Composable
@@ -395,10 +395,14 @@ internal fun StudiekortContent(
     state: MoreUiState,
     padding: PaddingValues,
     onEditProfilePicture: () -> Unit,
+    onRetry: () -> Unit,
 ) {
     val card = state.card
-    if (card == null) {
+    if (card == null && state.loading) {
         LoadingBox(Modifier.padding(padding))
+    } else if (card == null) {
+        // No endless spinner: the load is over and there is no card.
+        ErrorBox(state.error, onRetry = onRetry, modifier = Modifier.padding(padding))
     } else {
         Box(
             Modifier
@@ -418,14 +422,6 @@ internal fun StudiekortContent(
                     Icon(Icons.Default.Edit, contentDescription = null)
                     Spacer(Modifier.size(8.dp))
                     Text(stringResource(R.string.profile_picture_edit))
-                }
-                state.message?.let {
-                    Text(
-                        it.asString(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        textAlign = TextAlign.Center,
-                    )
                 }
             }
         }

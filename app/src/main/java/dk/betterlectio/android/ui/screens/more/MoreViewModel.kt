@@ -17,7 +17,8 @@ import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.model.Student
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
-import dk.betterlectio.android.feature.absence.AbsenceCauses
+import dk.betterlectio.android.feature.absence.AbsenceCauseForm
+import dk.betterlectio.android.feature.absence.AbsenceRegistration
 import dk.betterlectio.android.feature.absence.AbsenceOverview
 import dk.betterlectio.android.feature.absence.AbsenceRepository
 import dk.betterlectio.android.feature.feedback.FeedbackOpenRequests
@@ -72,7 +73,29 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 enum class MoreDestination {
-    ROOT, GRADES, ABSENCE, DIRECTORY, ROOMS, STUDIEKORT, PLANS, MODULE_STATS, TERM, SETTINGS, REFERRAL, QUESTIONNAIRES
+    ROOT, GRADES, ABSENCE, DIRECTORY, ROOMS, STUDIEKORT, PLANS, MODULE_STATS, TERM, SETTINGS, REFERRAL, QUESTIONNAIRES,
+
+    /** Settings sub-pages. Back returns to [SETTINGS]. */
+    SUBJECT_COLORS, NOTIF_HISTORY,
+}
+
+/** The edit sheet for one absence registration, with Lectio's own cause options. */
+data class AbsenceCauseEditor(
+    val registration: AbsenceRegistration,
+    /** Lectio's edit form; null while loading or after a failed load. */
+    val form: AbsenceCauseForm? = null,
+    val loading: Boolean = true,
+    val error: AppError? = null,
+    val saving: Boolean = false,
+)
+
+/** Why a cause save needs the student's attention (shown as a dialog). */
+sealed interface AbsenceSaveProblem {
+    /** Lectio said no, or the request failed before it was sent. */
+    data class Failed(val message: UiText) : AbsenceSaveProblem
+
+    /** Sent, but we don't know whether it landed. Never offer a blind retry. */
+    data object OutcomeUnknown : AbsenceSaveProblem
 }
 
 data class MoreUiState(
@@ -111,6 +134,18 @@ data class MoreUiState(
     val planDetail: StudyPlan? = null,
     val moduleStats: List<ModuleStat> = emptyList(),
     val terms: List<SchoolTerm> = emptyList(),
+    /** False when Lectio disables the year dropdown (e.g. only one school year). */
+    val termsSwitchable: Boolean = true,
+    /** Term id being switched to; rows are disabled meanwhile. */
+    val switchingTermId: String? = null,
+    /**
+     * Why the current section's primary data failed to load. Only set while that data
+     * is missing (the section shows an error with "Prøv igen"); with data on screen a
+     * failure becomes a snackbar [message] instead.
+     */
+    val error: AppError? = null,
+    val absenceEditor: AbsenceCauseEditor? = null,
+    val absenceSaveProblem: AbsenceSaveProblem? = null,
     /** Subject currently open in the edit sheet (canonical code). */
     val editingSubjectCode: String? = null,
     val updateMessage: String? = null,
@@ -203,6 +238,8 @@ class MoreViewModel @Inject constructor(
             it.copy(
                 destination = dest,
                 message = null,
+                error = null,
+                absenceEditor = null,
                 gradeDetail = null,
                 directoryMembers = emptyList(),
                 directoryParent = null,
@@ -254,6 +291,8 @@ class MoreViewModel @Inject constructor(
     fun back() {
         val s = _state.value
         when {
+            s.destination == MoreDestination.SUBJECT_COLORS || s.destination == MoreDestination.NOTIF_HISTORY ->
+                _state.update { it.copy(destination = MoreDestination.SETTINGS, error = null) }
             s.gradeDetail != null -> _state.update { it.copy(gradeDetail = null) }
             s.planDetail != null -> _state.update { it.copy(planDetail = null) }
             s.personSchedule != null || s.personEntity != null -> _state.update {
@@ -267,9 +306,9 @@ class MoreViewModel @Inject constructor(
                 it.copy(roomSchedule = null, roomEntity = null)
             }
             s.directoryParent != null -> _state.update {
-                it.copy(directoryParent = null, directoryMembers = emptyList())
+                it.copy(directoryParent = null, directoryMembers = emptyList(), error = null)
             }
-            else -> _state.update { it.copy(destination = MoreDestination.ROOT) }
+            else -> _state.update { it.copy(destination = MoreDestination.ROOT, error = null) }
         }
     }
 
@@ -279,6 +318,8 @@ class MoreViewModel @Inject constructor(
             it.copy(
                 destination = MoreDestination.ROOT,
                 message = null,
+                error = null,
+                absenceEditor = null,
                 gradeDetail = null,
                 directoryMembers = emptyList(),
                 directoryParent = null,
@@ -300,9 +341,52 @@ class MoreViewModel @Inject constructor(
         _state.update { it.copy(message = UiText.Res(R.string.msg_cache_cleared)) }
     }
 
+    /** The snackbar showed [shown]; drop it unless a newer message replaced it. */
+    fun consumeMessage(shown: UiText) {
+        _state.update { if (it.message == shown) it.copy(message = null) else it }
+    }
+
+    fun showMessage(message: UiText) {
+        _state.update { it.copy(message = message) }
+    }
+
+    /** "Prøv igen" on a section whose data failed to load. */
+    fun retry() {
+        val s = _state.value
+        _state.update { it.copy(error = null) }
+        when {
+            s.destination == MoreDestination.DIRECTORY && s.directoryParent != null ->
+                openDirectoryMembers(s.directoryParent)
+            s.destination == MoreDestination.GRADES -> loadGrades()
+            s.destination == MoreDestination.ABSENCE -> loadAbsence()
+            s.destination == MoreDestination.DIRECTORY -> searchDirectory()
+            s.destination == MoreDestination.ROOMS -> loadRoomsOccupancy()
+            s.destination == MoreDestination.STUDIEKORT -> loadCard()
+            s.destination == MoreDestination.PLANS -> loadPlans()
+            s.destination == MoreDestination.MODULE_STATS -> loadModuleStats()
+            s.destination == MoreDestination.TERM -> loadTerms()
+            else -> Unit
+        }
+    }
+
+    /**
+     * A primary load for [dest] failed. With nothing on screen the section shows an
+     * error box (never empty rings or "nothing found"); with older data it stays and a
+     * snackbar explains. A failure that lands after the student left [dest] is dropped.
+     */
+    private fun loadFailed(dest: MoreDestination, error: AppError, hasData: Boolean) {
+        _state.update {
+            when {
+                it.destination != dest -> it.copy(loading = false)
+                hasData -> it.copy(loading = false, message = error.toUiText())
+                else -> it.copy(loading = false, error = error)
+            }
+        }
+    }
+
     private fun loadGrades() = viewModelScope.launch {
         val analyticsStartedAt = SystemClock.elapsedRealtime()
-        _state.update { it.copy(loading = true) }
+        _state.update { it.copy(loading = true, error = null) }
         when (val res = gradesRepo.load(true)) {
             is AppResult.Success -> {
                 AppAnalytics.captureLoad("grades", "success", analyticsStartedAt)
@@ -323,9 +407,7 @@ class MoreViewModel @Inject constructor(
                     analyticsStartedAt,
                     mapOf("failure_code" to res.error::class.simpleName.orEmpty()),
                 )
-                _state.update {
-                    it.copy(loading = false, message = res.error.toUiText())
-                }
+                loadFailed(MoreDestination.GRADES, res.error, _state.value.gradesReport != null)
             }
         }
     }
@@ -373,7 +455,7 @@ class MoreViewModel @Inject constructor(
 
     private fun loadAbsence() = viewModelScope.launch {
         val analyticsStartedAt = SystemClock.elapsedRealtime()
-        _state.update { it.copy(loading = true) }
+        _state.update { it.copy(loading = true, error = null) }
         when (val res = absenceRepo.loadOverview(true)) {
             is AppResult.Success -> {
                 AppAnalytics.captureLoad("absence", "success", analyticsStartedAt)
@@ -386,28 +468,92 @@ class MoreViewModel @Inject constructor(
                     analyticsStartedAt,
                     mapOf("failure_code" to res.error::class.simpleName.orEmpty()),
                 )
-                _state.update { it.copy(loading = false, message = res.error.toUiText()) }
+                loadFailed(MoreDestination.ABSENCE, res.error, _state.value.absence != null)
             }
         }
     }
 
-    fun updateAbsenceCause(id: String, cause: String, note: String = "") = viewModelScope.launch {
-        when (val res = absenceRepo.updateCause(id, cause, note)) {
-            is AppResult.Success -> {
-                PostHog.capture(event = "absence_cause_updated")
-                settings.appendNotificationHistory(
-                    appContext.getString(R.string.msg_absence_cause_history, cause),
-                )
-                _state.update { it.copy(message = UiText.Res(R.string.msg_absence_cause_updated, cause)) }
-                loadAbsence()
-            }
-            is AppResult.Failure -> {
-                _state.update { it.copy(message = res.error.toUiText()) }
-                // The save may have landed: re-read so the list shows Lectio's real state.
-                if (res.error is AppError.WriteOutcomeUnknown) loadAbsence()
+    /** Open the edit sheet and read the school's own cause options from Lectio. */
+    fun openAbsenceEditor(registration: AbsenceRegistration) {
+        _state.update { it.copy(absenceEditor = AbsenceCauseEditor(registration)) }
+        loadAbsenceCauseForm(registration)
+    }
+
+    fun retryAbsenceEditor() {
+        val editor = _state.value.absenceEditor ?: return
+        _state.update { it.copy(absenceEditor = editor.copy(loading = true, error = null)) }
+        loadAbsenceCauseForm(editor.registration)
+    }
+
+    fun closeAbsenceEditor() {
+        _state.update { if (it.absenceEditor?.saving == true) it else it.copy(absenceEditor = null) }
+    }
+
+    private fun loadAbsenceCauseForm(registration: AbsenceRegistration) = viewModelScope.launch {
+        val res = absenceRepo.loadCauseForm(registration)
+        _state.update { s ->
+            val editor = s.absenceEditor
+            if (editor == null || editor.registration.id != registration.id) return@update s
+            when (res) {
+                is AppResult.Success -> s.copy(absenceEditor = editor.copy(form = res.data, loading = false, error = null))
+                is AppResult.Failure -> s.copy(absenceEditor = editor.copy(form = null, loading = false, error = res.error))
             }
         }
     }
+
+    /**
+     * Save [causeValue] (Lectio's option value) + [note]. The sheet stays open while
+     * saving and on a plain failure (so nothing typed is lost); success closes it with a
+     * snackbar. An unknown outcome closes it too and re-reads the absence page.
+     */
+    fun saveAbsenceCause(causeValue: String, note: String) {
+        val editor = _state.value.absenceEditor ?: return
+        if (editor.saving) return
+        val label = editor.form?.options?.firstOrNull { it.value == causeValue }?.label ?: causeValue
+        _state.update { it.copy(absenceEditor = editor.copy(saving = true)) }
+        viewModelScope.launch {
+            when (val res = absenceRepo.updateCause(editor.registration.id, causeValue, note)) {
+                is AppResult.Success -> {
+                    PostHog.capture(event = "absence_cause_updated")
+                    settings.appendNotificationHistory(
+                        appContext.getString(R.string.msg_absence_cause_history, label),
+                    )
+                    _state.update {
+                        it.copy(absenceEditor = null, message = UiText.Res(R.string.absence_cause_saved))
+                    }
+                    loadAbsence()
+                }
+                is AppResult.Failure -> {
+                    PostHog.capture(
+                        event = "absence_cause_update_failed",
+                        properties = mapOf("failure_code" to res.error::class.simpleName.orEmpty()),
+                    )
+                    if (res.error is AppError.WriteOutcomeUnknown) {
+                        _state.update {
+                            it.copy(absenceEditor = null, absenceSaveProblem = AbsenceSaveProblem.OutcomeUnknown)
+                        }
+                        // The save may have landed: re-read so the list shows Lectio's real state.
+                        loadAbsence()
+                    } else {
+                        _state.update {
+                            it.copy(
+                                absenceEditor = it.absenceEditor?.copy(saving = false),
+                                absenceSaveProblem = AbsenceSaveProblem.Failed(res.error.toUiText()),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissAbsenceSaveProblem() {
+        _state.update { it.copy(absenceSaveProblem = null) }
+    }
+
+    val absenceLimit = settings.absenceLimitPercent
+
+    fun setAbsenceLimit(percent: Double) = settings.setAbsenceLimitPercent(percent)
 
     fun onDirectoryQuery(q: String) {
         _state.update { it.copy(directoryQuery = q) }
@@ -420,7 +566,7 @@ class MoreViewModel @Inject constructor(
     }
 
     private fun searchDirectory() = viewModelScope.launch {
-        _state.update { it.copy(loading = true) }
+        _state.update { it.copy(loading = true, error = null) }
         when (val res = directoryRepo.search(_state.value.directoryQuery, _state.value.directoryKind)) {
             is AppResult.Success -> {
                 val classLabel = session.currentStudent?.classLabel
@@ -438,7 +584,8 @@ class MoreViewModel @Inject constructor(
                     )
                 }
             }
-            is AppResult.Failure -> _state.update { it.copy(loading = false, message = res.error.toUiText()) }
+            is AppResult.Failure ->
+                loadFailed(MoreDestination.DIRECTORY, res.error, _state.value.directory.isNotEmpty())
         }
     }
 
@@ -662,6 +809,7 @@ class MoreViewModel @Inject constructor(
         _state.update {
             it.copy(
                 loading = true,
+                error = null,
                 directoryParent = entity,
                 selectedPerson = null,
                 personEntity = null,
@@ -673,8 +821,12 @@ class MoreViewModel @Inject constructor(
             is AppResult.Success -> _state.update {
                 it.copy(loading = false, directoryMembers = res.data)
             }
-            is AppResult.Failure -> _state.update {
-                it.copy(loading = false, message = res.error.toUiText())
+            is AppResult.Failure -> {
+                if (_state.value.directoryParent?.id == entity.id) {
+                    loadFailed(MoreDestination.DIRECTORY, res.error, hasData = false)
+                } else {
+                    _state.update { it.copy(loading = false) }
+                }
             }
         }
     }
@@ -764,19 +916,18 @@ class MoreViewModel @Inject constructor(
     }
 
     private fun loadRoomsOccupancy() = viewModelScope.launch {
-        _state.update { it.copy(loading = true) }
+        _state.update { it.copy(loading = true, error = null) }
         when (val res = roomScheduleRepo.listRoomsWithOccupancy()) {
             is AppResult.Success -> _state.update {
                 it.copy(loading = false, roomsOccupancy = res.data)
             }
-            is AppResult.Failure -> _state.update {
-                it.copy(loading = false, message = res.error.toUiText())
-            }
+            is AppResult.Failure ->
+                loadFailed(MoreDestination.ROOMS, res.error, _state.value.roomsOccupancy.isNotEmpty())
         }
     }
 
     private fun loadCard() = viewModelScope.launch {
-        _state.update { it.copy(loading = true) }
+        _state.update { it.copy(loading = true, error = null) }
         when (val res = studiekortRepo.loadCardScraped()) {
             is AppResult.Success -> _state.update {
                 val preferredPhoto = it.profilePictureState?.currentUrl ?: res.data.photoUrl
@@ -787,15 +938,16 @@ class MoreViewModel @Inject constructor(
                     student = res.data.student,
                 )
             }
-            is AppResult.Failure -> _state.update { it.copy(loading = false, message = res.error.toUiText()) }
+            is AppResult.Failure ->
+                loadFailed(MoreDestination.STUDIEKORT, res.error, _state.value.card != null)
         }
     }
 
     private fun loadPlans() = viewModelScope.launch {
-        _state.update { it.copy(loading = true) }
+        _state.update { it.copy(loading = true, error = null) }
         when (val res = plansRepo.load()) {
             is AppResult.Success -> _state.update { it.copy(loading = false, plans = res.data) }
-            is AppResult.Failure -> _state.update { it.copy(loading = false, message = res.error.toUiText()) }
+            is AppResult.Failure -> loadFailed(MoreDestination.PLANS, res.error, _state.value.plans.isNotEmpty())
         }
     }
 
@@ -811,7 +963,7 @@ class MoreViewModel @Inject constructor(
 
     private fun loadModuleStats() = viewModelScope.launch {
         val analyticsStartedAt = SystemClock.elapsedRealtime()
-        _state.update { it.copy(loading = true) }
+        _state.update { it.copy(loading = true, error = null) }
         when (val res = moduleStatRepo.load()) {
             is AppResult.Success -> {
                 AppAnalytics.captureLoad(
@@ -829,21 +981,53 @@ class MoreViewModel @Inject constructor(
                     analyticsStartedAt,
                     mapOf("failure_type" to res.error::class.simpleName.orEmpty()),
                 )
-                _state.update { it.copy(loading = false, message = res.error.toUiText()) }
+                loadFailed(MoreDestination.MODULE_STATS, res.error, _state.value.moduleStats.isNotEmpty())
             }
         }
     }
 
     private fun loadTerms() = viewModelScope.launch {
+        _state.update { it.copy(loading = true, error = null) }
         when (val res = termRepo.loadTerms()) {
-            is AppResult.Success -> _state.update { it.copy(terms = res.data) }
-            is AppResult.Failure -> _state.update { it.copy(message = res.error.toUiText()) }
+            is AppResult.Success -> _state.update {
+                it.copy(loading = false, terms = res.data.terms, termsSwitchable = res.data.switchable)
+            }
+            is AppResult.Failure -> loadFailed(MoreDestination.TERM, res.error, _state.value.terms.isNotEmpty())
         }
     }
 
-    fun selectTerm(id: String) = viewModelScope.launch {
-        termRepo.selectTerm(id)
-        loadTerms()
+    /**
+     * Switch Lectio's school year. Success drops year-scoped data (here and in the
+     * repositories' caches) and names the new year; failure shows the real error and
+     * re-reads the dropdown so the check mark matches Lectio.
+     */
+    fun selectTerm(term: SchoolTerm) {
+        val s = _state.value
+        if (term.selected || s.switchingTermId != null || !s.termsSwitchable) return
+        _state.update { it.copy(switchingTermId = term.id) }
+        viewModelScope.launch {
+            when (val res = termRepo.selectTerm(term.id)) {
+                is AppResult.Success -> {
+                    PostHog.capture(event = "term_switched")
+                    _state.update { current ->
+                        current.copy(
+                            switchingTermId = null,
+                            terms = current.terms.map { it.copy(selected = it.id == res.data.id) },
+                            gradesReport = null,
+                            selectedGradeColumnKey = null,
+                            gradeDetail = null,
+                            absence = null,
+                            moduleStats = emptyList(),
+                            message = UiText.Res(R.string.term_switched, res.data.name),
+                        )
+                    }
+                }
+                is AppResult.Failure -> {
+                    _state.update { it.copy(switchingTermId = null, message = res.error.toUiText()) }
+                    loadTerms()
+                }
+            }
+        }
     }
 
     fun setAppearance(mode: AppearanceMode) = settings.setAppearance(mode)
@@ -961,7 +1145,6 @@ class MoreViewModel @Inject constructor(
 
     val privacyPolicyUrl: String get() = SettingsStore.PRIVACY_POLICY_URL
 
-    val absenceCauses get() = AbsenceCauses.all
 
     fun referralShareUrl(): String? {
         val id = session.currentStudent?.studentId ?: return null

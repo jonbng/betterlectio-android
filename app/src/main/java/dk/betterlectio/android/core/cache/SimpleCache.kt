@@ -42,13 +42,20 @@ class SimpleCache @Inject constructor(
         safeFile(key).delete()
     }
 
+    /** Drop every entry whose key starts with [prefix] (e.g. all weeks of one student). */
+    fun removeByPrefix(prefix: String) {
+        val safePrefix = sanitize(prefix)
+        dir.listFiles()?.filter { it.name.startsWith(safePrefix) }?.forEach { it.delete() }
+    }
+
     fun clearAll() {
         dir.listFiles()?.forEach { it.deleteRecursively() }
     }
 
+    private fun sanitize(key: String): String = key.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+
     private fun safeFile(key: String): File {
-        val safe = key.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        return File(dir, safe)
+        return File(dir, sanitize(key))
     }
 }
 

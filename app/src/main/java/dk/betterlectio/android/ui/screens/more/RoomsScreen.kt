@@ -8,6 +8,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,6 +25,8 @@ import dk.betterlectio.android.ui.components.AppListMeta
 import dk.betterlectio.android.ui.components.AppListPrimary
 import dk.betterlectio.android.ui.components.AppListRow
 import dk.betterlectio.android.ui.components.AppListSecondary
+import dk.betterlectio.android.ui.components.EmptyBox
+import dk.betterlectio.android.ui.components.ErrorBox
 import dk.betterlectio.android.ui.components.LoadingBox
 import dk.betterlectio.android.ui.components.SectionHeader
 import dk.betterlectio.android.ui.components.uniqueLazyKeys
@@ -91,6 +95,16 @@ internal fun RoomsContent(
         }
     } else if (state.loading) {
         LoadingBox(Modifier.padding(padding))
+    } else if (state.roomsOccupancy.isEmpty()) {
+        if (state.error != null) {
+            ErrorBox(state.error, onRetry = viewModel::retry, modifier = Modifier.padding(padding))
+        } else {
+            EmptyBox(
+                text = stringResource(R.string.rooms_empty),
+                icon = Icons.Default.MeetingRoom,
+                modifier = Modifier.padding(padding),
+            )
+        }
     } else {
         LazyColumn(
             state = listState,
