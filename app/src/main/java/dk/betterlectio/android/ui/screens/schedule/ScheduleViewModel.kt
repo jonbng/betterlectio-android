@@ -80,6 +80,8 @@ data class ScheduleUiState(
     val deleteError: UiText? = null,
     /** One-shot snackbar on Skema ('Aftalen er oprettet' …). */
     val snackbar: UiText? = null,
+    /** Warnings the student must actually read (an unconfirmed save) stay up longer. */
+    val snackbarLong: Boolean = false,
     val error: AppError? = null,
 )
 
@@ -555,6 +557,7 @@ class ScheduleViewModel @Inject constructor(
                     weekCache.clear()
                     refresh(force = true)
                 }
+                is PrivateEventActions.SaveOutcome.Unconfirmed -> showSaveUnconfirmed()
                 is PrivateEventActions.SaveOutcome.Failed -> showSaveFailure(outcome.message)
                 is PrivateEventActions.SaveOutcome.Invalid -> showSaveFailure(outcome.message)
                 // Another write (a delete) holds the slot: unlock the button and say so,
@@ -578,6 +581,26 @@ class ScheduleViewModel @Inject constructor(
                 s.copy(snackbar = UiText.Res(R.string.private_event_snack_save_failed))
             }
         }
+    }
+
+    /**
+     * The save may already be in Lectio. Re-sending would risk a duplicate appointment, so the
+     * form closes (no 'Gem' to tap again), a snackbar says to check Skema first, and the week
+     * reloads so the appointment shows up if it landed.
+     */
+    private fun showSaveUnconfirmed() {
+        PostHog.capture(event = "private_event_save_unconfirmed")
+        _state.update {
+            it.copy(
+                privateForm = null,
+                selectedEvent = null,
+                lessonDetail = null,
+                snackbar = UiText.Res(R.string.private_event_snack_maybe_saved),
+                snackbarLong = true,
+            )
+        }
+        weekCache.clear()
+        refresh(force = true)
     }
 
     fun canEditPrivateEvent(event: ScheduleEvent): Boolean = canDeleteEvent(event)
@@ -629,7 +652,7 @@ class ScheduleViewModel @Inject constructor(
     }
 
     fun consumeSnackbar() {
-        _state.update { it.copy(snackbar = null) }
+        _state.update { it.copy(snackbar = null, snackbarLong = false) }
     }
 
     private fun maybePromptReferral() {

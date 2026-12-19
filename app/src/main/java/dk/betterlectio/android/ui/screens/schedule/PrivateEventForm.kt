@@ -112,6 +112,13 @@ class PrivateEventActions(private val writer: PrivateEventWriter) {
         data class Saved(val isEdit: Boolean, val event: ScheduleEvent) : SaveOutcome
         data class Invalid(val message: UiText) : SaveOutcome
         data class Failed(val message: UiText, val error: AppError) : SaveOutcome
+
+        /**
+         * The postback may have reached Lectio but no answer came back (read timeout, reset
+         * after the body was written). Never offer 'prøv igen' for this: the appointment may
+         * already exist, so the caller reloads Skema instead of letting the student re-send.
+         */
+        data class Unconfirmed(val isEdit: Boolean, val message: UiText) : SaveOutcome
         data object Busy : SaveOutcome
     }
 
@@ -129,7 +136,11 @@ class PrivateEventActions(private val writer: PrivateEventWriter) {
         try {
             return when (val res = writer.savePrivateEvent(PrivateEventForm.toDraft(form))) {
                 is AppResult.Success -> SaveOutcome.Saved(isEdit = form.isEdit, event = res.data)
-                is AppResult.Failure -> SaveOutcome.Failed(res.error.toUiText(), res.error)
+                is AppResult.Failure -> when (res.error) {
+                    is AppError.WriteOutcomeUnknown ->
+                        SaveOutcome.Unconfirmed(isEdit = form.isEdit, message = res.error.toUiText())
+                    else -> SaveOutcome.Failed(res.error.toUiText(), res.error)
+                }
             }
         } finally {
             inFlight.set(false)

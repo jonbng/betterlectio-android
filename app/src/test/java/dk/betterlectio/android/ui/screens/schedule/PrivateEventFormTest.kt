@@ -156,13 +156,28 @@ class PrivateEventFormTest {
         val out = PrivateEventActions(writer).save(valid) as PrivateEventActions.SaveOutcome.Failed
         assertEquals(UiText.Res(R.string.error_offline), out.message)
 
-        writer.saveResult = AppResult.Failure(AppError.WriteOutcomeUnknown("timeout"))
-        val unknown = PrivateEventActions(writer).save(valid) as PrivateEventActions.SaveOutcome.Failed
-        assertEquals(UiText.Res(R.string.error_write_outcome_unknown), unknown.message)
-
         writer.saveResult = AppResult.Failure(AppError.Unknown("Lectio afviste den private aftale"))
         val rejected = PrivateEventActions(writer).save(valid) as PrivateEventActions.SaveOutcome.Failed
         assertEquals(UiText.Raw("Lectio afviste den private aftale"), rejected.message)
+    }
+
+    @Test
+    fun unknown_write_outcome_is_unconfirmed_never_a_retryable_failure() = runTest {
+        // Read timeout / reset after the body went out: the appointment may already be in Lectio.
+        val writer = FakeWriter(saveResult = AppResult.Failure(AppError.WriteOutcomeUnknown("timeout")))
+        val actions = PrivateEventActions(writer)
+
+        val created = actions.save(valid)
+        assertTrue(created !is PrivateEventActions.SaveOutcome.Failed)
+        created as PrivateEventActions.SaveOutcome.Unconfirmed
+        assertTrue(!created.isEdit)
+        assertEquals(UiText.Res(R.string.error_write_outcome_unknown), created.message)
+        // Sent exactly once: nothing retries behind the student's back.
+        assertEquals(1, writer.saved.size)
+
+        val edited = actions.save(valid.copy(editingId = "AFT1")) as PrivateEventActions.SaveOutcome.Unconfirmed
+        assertTrue(edited.isEdit)
+        assertEquals(2, writer.saved.size)
     }
 
     @Test

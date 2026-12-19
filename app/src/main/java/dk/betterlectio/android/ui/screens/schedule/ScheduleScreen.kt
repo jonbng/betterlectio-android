@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -169,7 +170,11 @@ fun ScheduleScreen(
     // 'Aftalen er oprettet' / 'gemt' / 'slettet' land here after the sheet has closed.
     LaunchedEffect(state.snackbar) {
         val message = state.snackbar ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message.resolve(context))
+        snackbarHostState.showSnackbar(
+            message = message.resolve(context),
+            withDismissAction = state.snackbarLong,
+            duration = if (state.snackbarLong) SnackbarDuration.Long else SnackbarDuration.Short,
+        )
         viewModel.consumeSnackbar()
     }
 
