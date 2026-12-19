@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dokumenter (Mere › Skole): read-only browser for Lectio's DokumentOversigt.aspx -->
+    <string name="more_documents">Dokumenter</string>
+    <string name="documents_open_in_lectio">Åbn i Lectio</string>
+    <string name="documents_browser_failed">Fandt ingen browser at åbne Lectio i</string>
+    <string name="documents_lectio_browser_hint">Lectio åbner i din browser. Du skal måske logge ind der først.</string>
+</resources>

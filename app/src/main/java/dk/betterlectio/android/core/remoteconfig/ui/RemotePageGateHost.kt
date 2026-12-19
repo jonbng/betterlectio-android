@@ -185,6 +185,7 @@ internal fun pageTitleRes(pageKey: String): Int = when (pageKey) {
     RemotePageKeys.STUDIEPLAN -> R.string.more_plans
     RemotePageKeys.MODULREGNSKABER -> R.string.more_module_stats
     RemotePageKeys.SPOERGESKEMA -> R.string.more_questionnaires
+    RemotePageKeys.DOKUMENTER -> R.string.more_documents
     else -> R.string.app_name
 }
 

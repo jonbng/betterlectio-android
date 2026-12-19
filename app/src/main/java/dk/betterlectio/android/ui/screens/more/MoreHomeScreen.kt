@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.DoorFront
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Grade
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MeetingRoom
@@ -158,6 +159,13 @@ internal fun MoreRoot(
                 icon = Icons.AutoMirrored.Outlined.Assignment,
                 title = stringResource(R.string.more_questionnaires),
                 onClick = { onNavigate(MoreDestination.QUESTIONNAIRES) },
+            )
+        }
+        item {
+            MoreLink(
+                icon = Icons.Default.Folder,
+                title = stringResource(R.string.more_documents),
+                onClick = { onNavigate(MoreDestination.DOCUMENTS) },
             )
         }
         item {

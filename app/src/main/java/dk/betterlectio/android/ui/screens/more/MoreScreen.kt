@@ -172,6 +172,7 @@ fun MoreScreen(
                             state.destination == MoreDestination.PLANS -> stringResource(R.string.more_plans)
                             state.destination == MoreDestination.MODULE_STATS -> stringResource(R.string.more_module_stats)
                             state.destination == MoreDestination.QUESTIONNAIRES -> stringResource(R.string.more_questionnaires)
+                            state.destination == MoreDestination.DOCUMENTS -> stringResource(R.string.more_documents)
                             state.destination == MoreDestination.TERM -> stringResource(R.string.more_term)
                             state.destination == MoreDestination.SETTINGS -> stringResource(R.string.more_settings)
                             state.destination == MoreDestination.REFERRAL -> stringResource(R.string.more_referral)
@@ -287,8 +288,10 @@ fun MoreScreen(
             )
             MoreDestination.SUBJECT_COLORS -> SubjectColorsContent(viewModel, listState, padding)
             MoreDestination.NOTIF_HISTORY -> NotificationHistoryContent(viewModel, listState, padding)
-            // Reserved for Dokumenter; nothing navigates here yet.
-            MoreDestination.DOCUMENTS -> Unit
+            MoreDestination.DOCUMENTS -> DocumentsContent(
+                onMessage = viewModel::showMessage,
+                modifier = Modifier.padding(padding),
+            )
             MoreDestination.REFERRAL -> ReferralScreenContent(
                 padding = padding,
                 listState = listState,
