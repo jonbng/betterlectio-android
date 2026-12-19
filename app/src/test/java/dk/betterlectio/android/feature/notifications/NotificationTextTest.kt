@@ -51,4 +51,39 @@ class NotificationTextTest {
         assertNull(NotificationDeepLink.decodeDate("4/1-2027"))
         assertNull(NotificationDeepLink.decodeDate("2027-13-40"))
     }
+
+    @Test
+    fun back_on_schedule_names_the_lesson_day_and_time() {
+        fun phrase(date: LocalDate, locale: Locale = da, timeWord: String = "kl.", allDay: Boolean = false) =
+            NotificationText.lessonPhrase(
+                title = "Matematik",
+                date = date,
+                start = date.atTime(10, 15),
+                today = today,
+                locale = locale,
+                tomorrowWord = if (locale == da) "i morgen" else "tomorrow",
+                timeWord = timeWord,
+                isAllDay = allDay,
+            )
+        assertEquals("Matematik kl. 10:15", phrase(today))
+        assertEquals("Matematik i morgen kl. 10:15", phrase(today.plusDays(1)))
+        assertEquals("Matematik torsdag 17/12 kl. 10:15", phrase(today.plusDays(3)))
+        assertEquals("Matematik tomorrow at 10:15", phrase(today.plusDays(1), Locale.ENGLISH, "at"))
+        assertEquals("Matematik i morgen", phrase(today.plusDays(1), allDay = true))
+    }
+
+    @Test
+    fun new_homework_says_tomorrow_or_the_weekday() {
+        val friday = LocalDate.of(2026, 12, 18)
+        assertEquals("i morgen", NotificationText.homeworkDayWord(today.plusDays(1), today, da, "i morgen"))
+        assertEquals("mandag", NotificationText.homeworkDayWord(LocalDate.of(2026, 12, 21), friday, da, "i morgen"))
+        assertEquals("Monday", NotificationText.homeworkDayWord(LocalDate.of(2026, 12, 21), friday, Locale.ENGLISH, "tomorrow"))
+    }
+
+    @Test
+    fun subject_list_is_short_and_deduplicated() {
+        assertEquals("Dansk", NotificationText.subjectList(listOf("Dansk", "Dansk ")))
+        assertEquals("Dansk, Matematik", NotificationText.subjectList(listOf("Dansk", "", "Matematik")))
+        assertEquals("A, B, C +2", NotificationText.subjectList(listOf("A", "B", "C", "D", "E")))
+    }
 }

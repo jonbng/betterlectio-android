@@ -37,6 +37,42 @@ object NotificationText {
         return ((minutes + 59) / 60).toInt().coerceAtLeast(1)
     }
 
+    /**
+     * The lesson in a "tilbage på skemaet" title: "Matematik kl. 10:15" today,
+     * "Matematik i morgen kl. 10:15", otherwise "Matematik torsdag 17/12 kl. 10:15".
+     * [timeWord] is "kl." in Danish and "at" in English; no time for all-day events.
+     */
+    fun lessonPhrase(
+        title: String,
+        date: LocalDate,
+        start: LocalDateTime?,
+        today: LocalDate,
+        locale: Locale,
+        tomorrowWord: String,
+        timeWord: String,
+        isAllDay: Boolean = false,
+    ): String {
+        val day = when (date) {
+            today -> null
+            today.plusDays(1) -> tomorrowWord
+            else -> "${weekdayName(date, locale)} ${date.dayOfMonth}/${date.monthValue}"
+        }
+        val time = start?.takeUnless { isAllDay }?.let { "$timeWord %02d:%02d".format(Locale.ROOT, it.hour, it.minute) }
+        return listOfNotNull(title.trim().ifEmpty { null }, day, time).joinToString(" ")
+    }
+
+    /** "i morgen" for tomorrow, otherwise the weekday ("mandag" after a Friday). */
+    fun homeworkDayWord(target: LocalDate, today: LocalDate, locale: Locale, tomorrowWord: String): String =
+        if (target == today.plusDays(1)) tomorrowWord else weekdayName(target, locale)
+
+    /** "Dansk", "Dansk, Matematik", "Dansk, Matematik, Fysik +2". */
+    fun subjectList(subjects: List<String>, max: Int = 3): String {
+        val distinct = subjects.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val shown = distinct.take(max).joinToString(", ")
+        val rest = distinct.size - max
+        return if (rest > 0) "$shown +$rest" else shown
+    }
+
     private fun weekdayName(date: LocalDate, locale: Locale): String =
         date.dayOfWeek.getDisplayName(TextStyle.FULL, locale)
 }

@@ -802,4 +802,9 @@
     <string name="assignment_submit_in_lectio">Aflever i Lectio</string>
     <string name="assignment_open_in_lectio">Åbn i Lectio</string>
     <string name="assignment_lectio_browser_hint">Lectio åbner i din browser. Du skal måske logge ind der først.</string>
+    <string name="notif_time_prefix">kl.</string>
+    <string name="notif_back_on_schedule_title">%1$s er tilbage på skemaet</string>
+    <string name="notif_back_on_schedule_body">Timen er ikke aflyst længere</string>
+    <string name="notif_homework_added_one">Ny lektie til %1$s: %2$s</string>
+    <string name="notif_homework_added_many">Nye lektier til %1$s: %2$s</string>
 </resources>

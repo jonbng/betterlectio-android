@@ -25,16 +25,18 @@ import dagger.hilt.components.SingletonComponent
 import dk.betterlectio.android.BuildConfig
 import dk.betterlectio.android.MainActivity
 import dk.betterlectio.android.R
+import dk.betterlectio.android.core.cache.SimpleCache
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppResult
+import dk.betterlectio.android.core.util.LectioDateUtils
 import dk.betterlectio.android.feature.assignments.AssignmentItem
 import dk.betterlectio.android.feature.assignments.AssignmentRepository
+import dk.betterlectio.android.feature.homework.HomeworkItem
 import dk.betterlectio.android.feature.homework.HomeworkRepository
 import dk.betterlectio.android.feature.live.LiveLessonNotifier
 import dk.betterlectio.android.feature.live.LiveLessonScheduler
 import dk.betterlectio.android.feature.messages.MessageFolder
 import dk.betterlectio.android.feature.messages.MessageRepository
-import dk.betterlectio.android.feature.schedule.EventStatus
 import dk.betterlectio.android.feature.schedule.ScheduleRepository
 import dk.betterlectio.android.feature.schedule.statusLabel
 import dk.betterlectio.android.feature.schedule.timeLabel
@@ -43,6 +45,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.concurrent.TimeUnit
 import java.util.Locale
+import timber.log.Timber
 
 class NotificationDiffWorker(
     appContext: Context,
@@ -60,6 +63,7 @@ class NotificationDiffWorker(
         fun sessionController(): SessionController
         fun liveLessonNotifier(): LiveLessonNotifier
         fun liveLessonScheduler(): LiveLessonScheduler
+        fun simpleCache(): SimpleCache
     }
 
     override suspend fun doWork(): Result {
@@ -73,21 +77,26 @@ class NotificationDiffWorker(
         if (student == null || student.isDemo) return Result.success()
 
         ensureChannel()
+        // Anything a repository wrote to the cache from here on was fetched by this run. A
+        // repository that could not reach Lectio answers from its cache instead, and such an
+        // answer must never be diffed (it is older than the snapshot it would be compared to).
+        val runStartedAtMs = System.currentTimeMillis()
         val nm = applicationContext.getSystemService(NotificationManager::class.java)
         val canPostNotifications = NotificationManagerCompat.from(applicationContext)
             .areNotificationsEnabled()
         val settings = deps.settingsStore()
         val prefs = applicationContext.getSharedPreferences("notif_snapshots", Context.MODE_PRIVATE)
-        SnapshotCategory.entries.forEach { category ->
-            val enabled = when (category) {
-                SnapshotCategory.EVENTS -> settings.notifEvents.value
-                SnapshotCategory.MESSAGES -> settings.notifMessages.value
-                SnapshotCategory.ASSIGNMENTS -> settings.notifAssignments.value
-            }
-            if (!enabled) prefs.edit { putBoolean(categoryEnabledKey(student.studentId, category), false) }
-        }
+        val snapshots = SnapshotStore(prefs, student.studentId)
+        snapshots.dropLegacyKeys()
+        val cache = deps.simpleCache()
+        fun freshHtml(cacheKey: String): String? = cache.getWithMeta(cacheKey)
+            ?.takeIf { it.updatedAtMs >= runStartedAtMs - FRESH_TOLERANCE_MS }
+            ?.value
+
         val ctx = applicationContext
-        val scheduleResult = deps.scheduleRepository().loadWeek(forceRefresh = true)
+        val year = LectioDateUtils.isoWeekYear()
+        val week = LectioDateUtils.isoWeek()
+        val scheduleResult = deps.scheduleRepository().loadWeek(year, week, forceRefresh = true)
         if (scheduleResult is AppResult.Success) {
             val todayEvents = scheduleResult.data.days
                 .find { it.date == LocalDate.now() }
@@ -98,182 +107,208 @@ class NotificationDiffWorker(
             deps.liveLessonScheduler().scheduleBoundaries(todayEvents, now)
         }
 
-        when (val week = scheduleResult) {
-            is AppResult.Success -> {
-                val allEvents = week.data.days.flatMap { it.events }
-                val changed = allEvents.filter { it.status != EventStatus.NORMAL }
-                val snapshotKey = snapshotKey(student.studentId, SnapshotCategory.EVENTS)
-                val keys = allEvents.map {
-                    NotificationSnapshotDiff.eventKey(it.id, it.status.name)
-                }.toSet()
-                val fresh = NotificationSnapshotDiff.freshIds(
-                    previous = prefs.getStringSet(snapshotKey, emptySet())?.toSet().orEmpty(),
-                    current = keys,
-                    initialized = prefs.contains(snapshotKey) &&
-                        prefs.getBoolean(categoryEnabledKey(student.studentId, SnapshotCategory.EVENTS), true),
+        if (!settings.notifEvents.value) {
+            snapshots.clear(SnapshotCategory.EVENTS)
+        } else if (scheduleResult is AppResult.Success) {
+            val html = freshHtml("schedule_${student.studentId}_${year}_$week")
+            val verdict = html?.let { NotificationScope.schedule(it, year, week, LocalDate.now()) }
+            if (verdict is NotificationScope.Verdict.Compare) {
+                val allEvents = scheduleResult.data.days.flatMap { it.events }
+                val current = ScheduleNotices.states(allEvents)
+                val nowMs = System.currentTimeMillis()
+                val transitions = NotificationSnapshotDiff.transitions(
+                    previous = snapshots.read(SnapshotCategory.EVENTS),
+                    current = current,
+                    scope = verdict.scope,
+                    nowMs = nowMs,
                 )
-                if (settings.notifEvents.value && canPostNotifications) {
-                    changed.filter { NotificationSnapshotDiff.eventKey(it.id, it.status.name) in fresh }
-                        .take(5)
-                        .forEach { ev ->
-                            val status = ev.statusLabel(ctx)?.lowercase(Locale.getDefault())
-                                ?: ctx.getString(R.string.notif_module_changed_fallback)
-                            val title = ctx.getString(R.string.notif_module_status, status)
-                            // The date matters: changes cover the whole week (aaab5b10).
-                            val dayLabel = NotificationText.eventDayLabel(
-                                date = ev.date,
-                                today = LocalDate.now(),
-                                locale = Locale.getDefault(),
-                                todayWord = ctx.getString(R.string.notif_day_today),
-                                tomorrowWord = ctx.getString(R.string.notif_day_tomorrow),
+                if (canPostNotifications) {
+                    ScheduleNotices.notices(transitions, allEvents, LocalDateTime.now())
+                        .take(MAX_EVENT_NOTIFICATIONS)
+                        .forEach { postScheduleNotice(it, nm, settings) }
+                }
+                snapshots.write(
+                    SnapshotCategory.EVENTS,
+                    NotificationSnapshotDiff.Snapshot(current, nowMs, verdict.scope),
+                )
+            } else if (verdict is NotificationScope.Verdict.Skip) {
+                Timber.i("Schedule notifications skipped: %s", verdict.reason)
+            }
+        }
+
+        if (!settings.notifMessages.value) {
+            snapshots.clear(SnapshotCategory.MESSAGES)
+        } else {
+            val folder = deps.messageRepository().loadFolder(MessageFolder.UNREAD, forceRefresh = true)
+            val fresh = freshHtml(MessageRepository.listCacheKey(student.studentId, MessageFolder.UNREAD.id))
+            if (folder is AppResult.Success && fresh != null) {
+                val scope = NotificationScope.MESSAGES_UNREAD
+                val keys = folder.data.map { it.id }.filter { it.isNotBlank() }.toSet()
+                val nowMs = System.currentTimeMillis()
+                val added = NotificationSnapshotDiff.addedIds(
+                    previous = snapshots.read(SnapshotCategory.MESSAGES),
+                    current = keys,
+                    scope = scope,
+                    nowMs = nowMs,
+                )
+                if (added.isNotEmpty() && canPostNotifications) {
+                    // The notification poll refreshes Ulæst, but the Messages screen opens
+                    // Nyeste. Warm that folder too so tapping into the app cannot show the
+                    // still-fresh five-minute cache without the message we just announced.
+                    deps.messageRepository().loadFolder(
+                        MessageFolder.NEWEST,
+                        forceRefresh = true,
+                    )
+                    val notificationKey = "messages:new"
+                    nm.notify(
+                        NotificationSnapshotDiff.notificationId(notificationKey),
+                        NotificationCompat.Builder(ctx, CHANNEL_ID)
+                            .setSmallIcon(R.drawable.ic_notification)
+                            .setColor(ContextCompat.getColor(ctx, R.color.brand_blue))
+                            .setContentTitle(ctx.getString(R.string.notif_new_messages_title))
+                            .setContentText(
+                                ctx.getString(R.string.notif_new_messages_body, added.size),
                             )
-                            val body = ctx.getString(
-                                R.string.notif_event_line,
-                                ev.title,
-                                dayLabel,
-                                ev.timeLabel(ctx),
-                            )
-                            val notificationIdentity = "event:${ev.id}"
-                            nm.notify(
-                                NotificationSnapshotDiff.notificationId(notificationIdentity),
-                                NotificationCompat.Builder(ctx, CHANNEL_ID)
-                                    .setSmallIcon(R.drawable.ic_notification)
-                                    .setColor(ContextCompat.getColor(ctx, R.color.brand_blue))
-                                    .setContentTitle(title)
-                                    .setContentText(body)
-                                    .setContentIntent(
-                                        openAppIntent(
-                                            notificationIdentity,
-                                            DESTINATION_SCHEDULE,
-                                            scheduleDate = ev.date,
-                                        ),
-                                    )
-                                    .setAutoCancel(true)
-                                    .build(),
-                            )
-                            settings.appendNotificationHistory(
-                                ctx.getString(R.string.notif_history_module, title, "${ev.title} · $dayLabel"),
-                            )
+                            .setContentIntent(openAppIntent(notificationKey, DESTINATION_MESSAGES))
+                            .setAutoCancel(true)
+                            .build(),
+                    )
+                    settings.appendNotificationHistory(
+                        ctx.getString(R.string.notif_history_new_messages, added.size),
+                    )
+                }
+                snapshots.write(
+                    SnapshotCategory.MESSAGES,
+                    NotificationSnapshotDiff.Snapshot(keys.associateWith { "" }, nowMs, scope),
+                )
+            }
+        }
+
+        var confirmedAssignments: List<AssignmentItem>? = null
+        if (!settings.notifAssignments.value) {
+            snapshots.clear(SnapshotCategory.ASSIGNMENTS)
+        } else {
+            val a = deps.assignmentRepository().load(forceRefresh = true)
+            val html = freshHtml("assignments_${student.studentId}")
+            if (a is AppResult.Success && html != null) {
+                confirmedAssignments = a.data
+                when (val verdict = NotificationScope.assignments(html, LocalDate.now())) {
+                    is NotificationScope.Verdict.Skip ->
+                        Timber.i("Assignment notifications skipped: %s", verdict.reason)
+                    is NotificationScope.Verdict.Compare -> {
+                        val current = AssignmentNotices.states(a.data)
+                        val nowMs = System.currentTimeMillis()
+                        val transitions = NotificationSnapshotDiff.transitions(
+                            previous = snapshots.read(SnapshotCategory.ASSIGNMENTS),
+                            current = current,
+                            scope = verdict.scope,
+                            nowMs = nowMs,
+                        )
+                        if (canPostNotifications) {
+                            AssignmentNotices.notices(transitions, a.data, LocalDateTime.now())
+                                .take(MAX_ASSIGNMENT_NOTIFICATIONS)
+                                .forEach { postAssignmentNotice(it, nm, settings) }
                         }
-                }
-                prefs.edit {
-                    putStringSet(snapshotKey, keys)
-                    putBoolean(
-                        categoryEnabledKey(student.studentId, SnapshotCategory.EVENTS),
-                        settings.notifEvents.value,
-                    )
-                }
-            }
-            else -> Unit
-        }
-
-        if (settings.notifMessages.value) {
-            when (val folder = deps.messageRepository().loadFolder(MessageFolder.UNREAD, forceRefresh = true)) {
-                is AppResult.Success -> {
-                    val snapshotKey = snapshotKey(student.studentId, SnapshotCategory.MESSAGES)
-                    val keys = folder.data.map { NotificationSnapshotDiff.messageKey(it.id) }.toSet()
-                    val fresh = NotificationSnapshotDiff.freshIds(
-                        previous = prefs.getStringSet(snapshotKey, emptySet())?.toSet().orEmpty(),
-                        current = keys,
-                        initialized = prefs.contains(snapshotKey) &&
-                            prefs.getBoolean(
-                                categoryEnabledKey(student.studentId, SnapshotCategory.MESSAGES),
-                                true,
-                            ),
-                    )
-                    if (fresh.isNotEmpty() && canPostNotifications) {
-                        // The notification poll refreshes Ulæst, but the Messages screen opens
-                        // Nyeste. Warm that folder too so tapping into the app cannot show the
-                        // still-fresh five-minute cache without the message we just announced.
-                        deps.messageRepository().loadFolder(
-                            MessageFolder.NEWEST,
-                            forceRefresh = true,
-                        )
-                        val notificationKey = "messages:new"
-                        nm.notify(
-                            NotificationSnapshotDiff.notificationId(notificationKey),
-                            NotificationCompat.Builder(ctx, CHANNEL_ID)
-                                .setSmallIcon(R.drawable.ic_notification)
-                                .setColor(ContextCompat.getColor(ctx, R.color.brand_blue))
-                                .setContentTitle(ctx.getString(R.string.notif_new_messages_title))
-                                .setContentText(
-                                    ctx.getString(R.string.notif_new_messages_body, fresh.size),
-                                )
-                                .setContentIntent(openAppIntent(notificationKey, DESTINATION_MESSAGES))
-                                .setAutoCancel(true)
-                                .build(),
-                        )
-                        settings.appendNotificationHistory(
-                            ctx.getString(R.string.notif_history_new_messages, fresh.size),
+                        snapshots.write(
+                            SnapshotCategory.ASSIGNMENTS,
+                            NotificationSnapshotDiff.Snapshot(current, nowMs, verdict.scope),
                         )
                     }
-                    prefs.edit {
-                        putStringSet(snapshotKey, keys)
-                        putBoolean(categoryEnabledKey(student.studentId, SnapshotCategory.MESSAGES), true)
-                    }
                 }
-                else -> Unit
-            }
-        }
-
-        var freshAssignments: List<AssignmentItem>? = null
-        if (settings.notifAssignments.value) {
-            when (val a = deps.assignmentRepository().load(forceRefresh = true)) {
-                is AppResult.Success -> {
-                    freshAssignments = a.data
-                    val snapshotKey = snapshotKey(student.studentId, SnapshotCategory.ASSIGNMENTS)
-                    val keys = a.data.map {
-                        NotificationSnapshotDiff.assignmentKey(it.id, it.status)
-                    }.toSet()
-                    val fresh = NotificationSnapshotDiff.freshIds(
-                        previous = prefs.getStringSet(snapshotKey, emptySet())?.toSet().orEmpty(),
-                        current = keys,
-                        initialized = prefs.contains(snapshotKey) &&
-                            prefs.getBoolean(
-                                categoryEnabledKey(student.studentId, SnapshotCategory.ASSIGNMENTS),
-                                true,
-                            ),
-                    )
-                    if (canPostNotifications) a.data.filter {
-                        NotificationSnapshotDiff.assignmentKey(it.id, it.status) in fresh
-                    }.take(3).forEach { item ->
-                        val notificationIdentity = "assignment:${item.id}"
-                        nm.notify(
-                            NotificationSnapshotDiff.notificationId(notificationIdentity),
-                            NotificationCompat.Builder(ctx, CHANNEL_ID)
-                                .setSmallIcon(R.drawable.ic_notification)
-                                .setColor(ContextCompat.getColor(ctx, R.color.brand_blue))
-                                .setContentTitle(ctx.getString(R.string.notif_assignment_title, item.title))
-                                .setContentText(
-                                    ctx.getString(R.string.notif_assignment_body, item.team, item.status),
-                                )
-                                .setContentIntent(
-                                    openAppIntent(notificationIdentity, DESTINATION_ASSIGNMENTS),
-                                )
-                                .setAutoCancel(true)
-                                .build(),
-                        )
-                        settings.appendNotificationHistory(
-                            ctx.getString(R.string.notif_history_assignment, item.status, item.title),
-                        )
-                    }
-                    prefs.edit {
-                        putStringSet(snapshotKey, keys)
-                        putBoolean(categoryEnabledKey(student.studentId, SnapshotCategory.ASSIGNMENTS), true)
-                    }
-                }
-                else -> Unit
             }
         }
 
         if (settings.notifDeadlineReminders.value) {
-            runDeadlineReminders(deps, student.studentId, freshAssignments, prefs, nm, canPostNotifications)
+            runDeadlineReminders(deps, student.studentId, confirmedAssignments, prefs, nm, canPostNotifications)
         }
         if (settings.notifHomeworkReminder.value) {
-            runHomeworkReminder(deps, student.studentId, prefs, nm, canPostNotifications)
+            runHomework(deps, student.studentId, snapshots, ::freshHtml, prefs, nm, canPostNotifications)
+        } else {
+            snapshots.clear(SnapshotCategory.HOMEWORK)
         }
 
         return Result.success()
+    }
+
+    private fun postScheduleNotice(
+        notice: ScheduleNotices.Notice,
+        nm: NotificationManager,
+        settings: SettingsStore,
+    ) {
+        val ctx = applicationContext
+        val ev = notice.event
+        val today = LocalDate.now()
+        val locale = Locale.getDefault()
+        // The date matters: changes cover the whole week (aaab5b10).
+        val dayLabel = NotificationText.eventDayLabel(
+            date = ev.date,
+            today = today,
+            locale = locale,
+            todayWord = ctx.getString(R.string.notif_day_today),
+            tomorrowWord = ctx.getString(R.string.notif_day_tomorrow),
+        )
+        val title: String
+        val body: String
+        val history: String
+        when (notice) {
+            is ScheduleNotices.Notice.StatusChanged -> {
+                val status = ev.statusLabel(ctx)?.lowercase(locale)
+                    ?: ctx.getString(R.string.notif_module_changed_fallback)
+                title = ctx.getString(R.string.notif_module_status, status)
+                body = ctx.getString(R.string.notif_event_line, ev.title, dayLabel, ev.timeLabel(ctx))
+                history = ctx.getString(R.string.notif_history_module, title, "${ev.title} · $dayLabel")
+            }
+            is ScheduleNotices.Notice.BackOnSchedule -> {
+                val lesson = NotificationText.lessonPhrase(
+                    title = ev.title,
+                    date = ev.date,
+                    start = ev.start,
+                    today = today,
+                    locale = locale,
+                    tomorrowWord = ctx.getString(R.string.notif_day_tomorrow),
+                    timeWord = ctx.getString(R.string.notif_time_prefix),
+                    isAllDay = ev.isAllDay,
+                )
+                title = ctx.getString(R.string.notif_back_on_schedule_title, lesson)
+                body = ctx.getString(R.string.notif_back_on_schedule_body)
+                history = title
+            }
+        }
+        // One identity per lesson: "tilbage på skemaet" replaces the earlier "aflyst".
+        val notificationIdentity = "event:${ev.id}"
+        nm.notify(
+            NotificationSnapshotDiff.notificationId(notificationIdentity),
+            NotificationCompat.Builder(ctx, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setColor(ContextCompat.getColor(ctx, R.color.brand_blue))
+                .setContentTitle(title)
+                .setContentText(body)
+                .setContentIntent(
+                    openAppIntent(notificationIdentity, DESTINATION_SCHEDULE, scheduleDate = ev.date),
+                )
+                .setAutoCancel(true)
+                .build(),
+        )
+        settings.appendNotificationHistory(history)
+    }
+
+    private fun postAssignmentNotice(item: AssignmentItem, nm: NotificationManager, settings: SettingsStore) {
+        val ctx = applicationContext
+        val notificationIdentity = "assignment:${item.id}"
+        nm.notify(
+            NotificationSnapshotDiff.notificationId(notificationIdentity),
+            NotificationCompat.Builder(ctx, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setColor(ContextCompat.getColor(ctx, R.color.brand_blue))
+                .setContentTitle(ctx.getString(R.string.notif_assignment_title, item.title))
+                .setContentText(ctx.getString(R.string.notif_assignment_body, item.team, item.status))
+                .setContentIntent(openAppIntent(notificationIdentity, DESTINATION_ASSIGNMENTS))
+                .setAutoCancel(true)
+                .build(),
+        )
+        settings.appendNotificationHistory(
+            ctx.getString(R.string.notif_history_assignment, item.status, item.title),
+        )
     }
 
     /**
@@ -354,24 +389,54 @@ class NotificationDiffWorker(
         prefs.edit { putStringSet(firedKey, DeadlineReminders.retainedKeys(due, fired, justFired)) }
     }
 
-    /** Evening digest of tomorrow's open homework; at most one Lectio GET per day. */
-    private suspend fun runHomeworkReminder(
+    /**
+     * Homework toggle: "Ny lektie til i morgen" during the day (at most one lektieoversigt GET
+     * per [HomeworkNotices.MIN_INTERVAL_MINUTES], never at night) and the evening digest of
+     * tomorrow's open homework (once per day). One fetch serves both.
+     */
+    private suspend fun runHomework(
         deps: Deps,
         studentId: String,
+        snapshots: SnapshotStore,
+        freshHtml: (String) -> String?,
         prefs: SharedPreferences,
         nm: NotificationManager,
         canPost: Boolean,
     ) {
-        if (!canPost) return
-        val ctx = applicationContext
+        val now = LocalDateTime.now()
+        val previous = snapshots.read(SnapshotCategory.HOMEWORK)
+        val checkDue = HomeworkNotices.isCheckDue(now, System.currentTimeMillis(), previous?.takenAtMs)
         val lastKey = "reminders_v1_homework_$studentId"
         val lastFiredFor = NotificationDeepLink.decodeDate(prefs.getString(lastKey, null))
-        val now = LocalDateTime.now()
-        if (!HomeworkReminder.isDue(now, lastFiredFor)) return
+        val digestDue = canPost && HomeworkReminder.isDue(now, lastFiredFor)
+        if (!checkDue && !digestDue) return
+
         val items = when (val res = deps.homeworkRepository().load(forceRefresh = true)) {
             is AppResult.Success -> res.data
             is AppResult.Failure -> return
         }
+
+        val html = freshHtml("homework_$studentId")
+        if (html != null && now.hour >= HomeworkNotices.START_HOUR && now.hour < HomeworkNotices.END_HOUR) {
+            val today = now.toLocalDate()
+            when (val verdict = NotificationScope.homework(html, today)) {
+                is NotificationScope.Verdict.Skip -> Timber.i("Homework notifications skipped: %s", verdict.reason)
+                is NotificationScope.Verdict.Compare -> {
+                    val current = HomeworkNotices.states(items)
+                    val nowMs = System.currentTimeMillis()
+                    val added = NotificationSnapshotDiff.addedIds(previous, current.keys, verdict.scope, nowMs)
+                    val fresh = HomeworkNotices.added(added, items, today)
+                    if (fresh.isNotEmpty() && canPost) postHomeworkAdded(fresh, today, nm, deps.settingsStore())
+                    snapshots.write(
+                        SnapshotCategory.HOMEWORK,
+                        NotificationSnapshotDiff.Snapshot(current, nowMs, verdict.scope),
+                    )
+                }
+            }
+        }
+
+        if (!digestDue) return
+        val ctx = applicationContext
         val digest = HomeworkReminder.digest(items, now, lastFiredFor) ?: return
         if (digest.items.isNotEmpty()) {
             ensureReminderChannel()
@@ -393,6 +458,50 @@ class NotificationDiffWorker(
             )
         }
         prefs.edit { putString(lastKey, NotificationDeepLink.encodeDate(digest.date)) }
+    }
+
+    /** "Ny lektie til i morgen: 2v Ma" / "Nye lektier til mandag: 2v Ma, 2v DA". */
+    private fun postHomeworkAdded(
+        items: List<HomeworkItem>,
+        today: LocalDate,
+        nm: NotificationManager,
+        settings: SettingsStore,
+    ) {
+        val ctx = applicationContext
+        val target = HomeworkNotices.nextSchoolDay(today)
+        val dayWord = NotificationText.homeworkDayWord(
+            target = target,
+            today = today,
+            locale = Locale.getDefault(),
+            tomorrowWord = ctx.getString(R.string.notif_day_tomorrow),
+        )
+        val subjects = NotificationText.subjectList(items.map(HomeworkNotices::subject))
+        val title = if (items.size == 1) {
+            ctx.getString(R.string.notif_homework_added_one, dayWord, subjects)
+        } else {
+            ctx.getString(R.string.notif_homework_added_many, dayWord, subjects)
+        }
+        val body = if (items.size == 1) {
+            HomeworkNotices.detail(items.first())
+        } else {
+            items.joinToString("\n") { item ->
+                listOf(HomeworkNotices.subject(item), HomeworkNotices.detail(item))
+                    .filter { it.isNotBlank() }
+                    .joinToString(": ")
+            }
+        }
+        val identity = "homework:added:$target:" + items.joinToString(",") { it.id }
+        val builder = NotificationCompat.Builder(ctx, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(ContextCompat.getColor(ctx, R.color.brand_blue))
+            .setContentTitle(title)
+            .setContentIntent(openAppIntent(identity, DESTINATION_HOMEWORK))
+            .setAutoCancel(true)
+        if (body.isNotBlank()) {
+            builder.setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        }
+        nm.notify(NotificationSnapshotDiff.notificationId(identity), builder.build())
+        settings.appendNotificationHistory(title)
     }
 
     private fun reminderBuilder(title: String, body: String): NotificationCompat.Builder =
@@ -457,17 +566,68 @@ class NotificationDiffWorker(
         private const val MAX_INDIVIDUAL_REMINDERS = 2
         private const val WORK_NAME = "bl_notif_poll"
 
+        private const val MAX_EVENT_NOTIFICATIONS = 5
+        private const val MAX_ASSIGNMENT_NOTIFICATIONS = 3
+
+        /** File timestamps can be coarse; a cache write this close to the run start is ours. */
+        private const val FRESH_TOLERANCE_MS = 2_000L
+
         private enum class SnapshotCategory(val key: String) {
             EVENTS("events"),
             MESSAGES("messages"),
             ASSIGNMENTS("assignments"),
+            HOMEWORK("homework"),
         }
 
-        private fun snapshotKey(studentId: String, category: SnapshotCategory): String =
-            "snapshot_v2_${category.key}_$studentId"
+        /**
+         * Per-student snapshots in `notif_snapshots`. v3 adds the time and scope; the first run
+         * after the update finds no v3 snapshot and re-baselines silently, so nobody gets a
+         * burst from the upgrade itself.
+         */
+        private class SnapshotStore(
+            private val prefs: SharedPreferences,
+            private val studentId: String,
+        ) {
+            fun read(category: SnapshotCategory): NotificationSnapshotDiff.Snapshot? {
+                val statesKey = statesKey(category)
+                if (!prefs.contains(statesKey) || !prefs.contains(atKey(category))) return null
+                return NotificationSnapshotDiff.Snapshot(
+                    states = NotificationSnapshotDiff.decodeStates(
+                        prefs.getStringSet(statesKey, emptySet()).orEmpty(),
+                    ),
+                    takenAtMs = prefs.getLong(atKey(category), 0L),
+                    scope = prefs.getString(scopeKey(category), null).orEmpty(),
+                )
+            }
 
-        private fun categoryEnabledKey(studentId: String, category: SnapshotCategory): String =
-            "snapshot_v2_${category.key}_enabled_$studentId"
+            fun write(category: SnapshotCategory, snapshot: NotificationSnapshotDiff.Snapshot) {
+                prefs.edit {
+                    putStringSet(statesKey(category), NotificationSnapshotDiff.encodeStates(snapshot.states))
+                    putLong(atKey(category), snapshot.takenAtMs)
+                    putString(scopeKey(category), snapshot.scope)
+                }
+            }
+
+            /** A switched-off category starts from a fresh baseline when switched on again. */
+            fun clear(category: SnapshotCategory) {
+                if (!prefs.contains(statesKey(category))) return
+                prefs.edit {
+                    remove(statesKey(category))
+                    remove(atKey(category))
+                    remove(scopeKey(category))
+                }
+            }
+
+            /** v2 snapshots (id+status keys, no time or scope) are never read again. */
+            fun dropLegacyKeys() {
+                val legacy = prefs.all.keys.filter { it.startsWith("snapshot_v2_") }
+                if (legacy.isNotEmpty()) prefs.edit { legacy.forEach(::remove) }
+            }
+
+            private fun statesKey(category: SnapshotCategory) = "snapshot_v3_${category.key}_$studentId"
+            private fun atKey(category: SnapshotCategory) = "snapshot_v3_${category.key}_at_$studentId"
+            private fun scopeKey(category: SnapshotCategory) = "snapshot_v3_${category.key}_scope_$studentId"
+        }
 
         fun enqueue(context: Context) {
             if (BuildConfig.ADMIN_BUILD) return

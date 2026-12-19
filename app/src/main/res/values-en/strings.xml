@@ -804,4 +804,9 @@
     <string name="assignment_submit_in_lectio">Hand in on Lectio</string>
     <string name="assignment_open_in_lectio">Open in Lectio</string>
     <string name="assignment_lectio_browser_hint">Lectio opens in your browser. You may need to sign in there first.</string>
+    <string name="notif_time_prefix">at</string>
+    <string name="notif_back_on_schedule_title">%1$s is back on the schedule</string>
+    <string name="notif_back_on_schedule_body">The lesson is no longer cancelled</string>
+    <string name="notif_homework_added_one">New homework for %1$s: %2$s</string>
+    <string name="notif_homework_added_many">New homework for %1$s: %2$s</string>
 </resources>
