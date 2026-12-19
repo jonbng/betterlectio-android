@@ -32,7 +32,7 @@ data class DocumentsLoad(
 /**
  * Dokumenter: read-only GETs of `DokumentOversigt.aspx`, one per folder
  * (`?elevid=…&folderid=…`). Never posts: no upload, new folder, rename, move or delete, and no
- * WebForms postback (a folder is chosen with the query parameter only).
+ * WebForms postback: a folder is chosen with the query parameter only.
  *
  * Pages are kept in memory per student and folder for [MAX_AGE_MS], so going up and down the
  * tree is instant. A fresh page that fails [DocumentsPageContract] is never shown as is: the last

@@ -225,7 +225,6 @@ object DocumentParser {
         val content = doc.getElementById("printfoldercontent")
             ?: doc.selectFirst(".lectiofilepicker-foldercontent-col")
             ?: doc.body()
-            ?: return 0
         return content.select(FILE_LINK)
             .filter { it.closest("#$TREE_ID") == null && it.closest("[id^=s_m_HeaderContent]") == null }
             .mapNotNull { documentUrl(it.attr("href"), baseUrl) }
