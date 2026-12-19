@@ -53,6 +53,9 @@ interface WebViewCookieExtractor {
     suspend fun clearAllWebViewData()
 }
 
+/** How long [AndroidWebViewCookieExtractor.clearLectioCookiesAwaited] waits for CookieManager. */
+private const val CLEAR_TIMEOUT_MS = 2_000L
+
 @Singleton
 class AndroidWebViewCookieExtractor @Inject constructor(
     @param:ApplicationContext private val appContext: Context,
@@ -171,8 +174,6 @@ class AndroidWebViewCookieExtractor @Inject constructor(
     }
 
     companion object {
-        private const val CLEAR_TIMEOUT_MS = 2_000L
-
         private const val PREFERRED_HOST = "www.lectio.dk"
 
         /** `name=value` pairs of one `CookieManager.getCookie` string, in order and with repeats. */
