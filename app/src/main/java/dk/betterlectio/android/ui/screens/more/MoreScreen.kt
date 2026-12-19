@@ -39,6 +39,7 @@ import dk.betterlectio.android.core.i18n.asString
 import dk.betterlectio.android.core.i18n.resolve
 import dk.betterlectio.android.feature.directory.DirectoryEntity
 import dk.betterlectio.android.feature.directory.DirectoryEntityKind
+import dk.betterlectio.android.feature.documents.DocumentsViewModel
 import dk.betterlectio.android.feature.messages.MessageRecipient
 import dk.betterlectio.android.ui.components.AvatarRepositoryEntryPoint
 import dk.betterlectio.android.ui.components.ErrorBox
@@ -115,10 +116,14 @@ fun MoreScreen(
         state.personEntity != null ||
         state.planDetail != null ||
         state.roomEntity != null
+    // Dokumenter keeps its own folder stack: back walks one folder up before leaving it.
+    val documentsViewModel: DocumentsViewModel? =
+        if (state.destination == MoreDestination.DOCUMENTS) hiltViewModel() else null
+    val documentsTitle = documentsViewModel?.state?.collectAsStateWithLifecycle()?.value?.title
     val navigateBack = {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        viewModel.back()
+        if (documentsViewModel?.up() != true) viewModel.back()
     }
 
     // System back / gesture: walk up More hierarchy instead of leaving the tab.
@@ -172,7 +177,8 @@ fun MoreScreen(
                             state.destination == MoreDestination.PLANS -> stringResource(R.string.more_plans)
                             state.destination == MoreDestination.MODULE_STATS -> stringResource(R.string.more_module_stats)
                             state.destination == MoreDestination.QUESTIONNAIRES -> stringResource(R.string.more_questionnaires)
-                            state.destination == MoreDestination.DOCUMENTS -> stringResource(R.string.more_documents)
+                            state.destination == MoreDestination.DOCUMENTS ->
+                                documentsTitle ?: stringResource(R.string.more_documents)
                             state.destination == MoreDestination.TERM -> stringResource(R.string.more_term)
                             state.destination == MoreDestination.SETTINGS -> stringResource(R.string.more_settings)
                             state.destination == MoreDestination.REFERRAL -> stringResource(R.string.more_referral)
@@ -289,6 +295,7 @@ fun MoreScreen(
             MoreDestination.SUBJECT_COLORS -> SubjectColorsContent(viewModel, listState, padding)
             MoreDestination.NOTIF_HISTORY -> NotificationHistoryContent(viewModel, listState, padding)
             MoreDestination.DOCUMENTS -> DocumentsContent(
+                viewModel = documentsViewModel ?: hiltViewModel(),
                 onMessage = viewModel::showMessage,
                 modifier = Modifier.padding(padding),
             )

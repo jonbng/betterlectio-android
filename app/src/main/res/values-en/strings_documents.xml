@@ -4,5 +4,16 @@
     <string name="more_documents">Documents</string>
     <string name="documents_open_in_lectio">Open in Lectio</string>
     <string name="documents_browser_failed">Couldn\'t find a browser to open Lectio in</string>
-    <string name="documents_lectio_browser_hint">Lectio opens in your browser. You may need to log in there first.</string>
+    <string name="documents_section_folders">Folders</string>
+    <string name="documents_section_files">Files</string>
+    <string name="documents_empty">This folder is empty</string>
+    <string name="documents_empty_hint">There are no files here yet.</string>
+    <string name="documents_error">Couldn\'t load the documents</string>
+    <string name="documents_error_hint">Lectio didn\'t answer the way we expected. Try again, or open the documents in Lectio.</string>
+    <string name="documents_error_offline_hint">Check your connection and try again.</string>
+    <string name="documents_refresh_failed">Couldn\'t update the folder. You\'re seeing the last version we loaded.</string>
+    <string name="documents_stale">Lectio answered oddly, so you\'re seeing the folder as it looked last time.</string>
+    <string name="documents_readonly_hint">Here you can view and download files. To upload or change something, use Lectio.</string>
+    <string name="documents_save_to_downloads">Save to Downloads</string>
+    <string name="documents_file_actions_cd">More options for %1$s</string>
 </resources>

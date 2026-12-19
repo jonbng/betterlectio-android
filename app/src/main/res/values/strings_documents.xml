@@ -4,5 +4,16 @@
     <string name="more_documents">Dokumenter</string>
     <string name="documents_open_in_lectio">Åbn i Lectio</string>
     <string name="documents_browser_failed">Fandt ingen browser at åbne Lectio i</string>
-    <string name="documents_lectio_browser_hint">Lectio åbner i din browser. Du skal måske logge ind der først.</string>
+    <string name="documents_section_folders">Mapper</string>
+    <string name="documents_section_files">Filer</string>
+    <string name="documents_empty">Mappen er tom</string>
+    <string name="documents_empty_hint">Der ligger ingen filer her endnu.</string>
+    <string name="documents_error">Kunne ikke hente dokumenterne</string>
+    <string name="documents_error_hint">Lectio svarede ikke, som vi forventede. Prøv igen, eller åbn dokumenterne i Lectio.</string>
+    <string name="documents_error_offline_hint">Tjek din forbindelse og prøv igen.</string>
+    <string name="documents_refresh_failed">Kunne ikke opdatere mappen. Du ser den, vi hentede sidst.</string>
+    <string name="documents_stale">Lectio svarede lidt mærkeligt, så du ser mappen, som den så ud sidst.</string>
+    <string name="documents_readonly_hint">Her kan du se og hente filer. Vil du uploade eller rette noget, skal du gøre det i Lectio.</string>
+    <string name="documents_save_to_downloads">Gem i Downloads</string>
+    <string name="documents_file_actions_cd">Flere valg for %1$s</string>
 </resources>
