@@ -242,4 +242,26 @@ class SessionControllerTest {
         assertEquals("revoked", telemetry.lost.single().second!!.lossKind)
         assertEquals(SessionLossClassifier.LossKind.REVOKED, activity.lastLoss()!!.kind)
     }
+
+    @Test
+    fun an_expiry_from_before_a_re_login_does_not_wipe_the_new_login() {
+        storedLogin()
+        val controller = controller()
+        controller.restore()
+        // A request of the old login started here...
+        val oldGeneration = events.sessionGeneration
+        // ...the day-26 re-login installs over it...
+        controller.installSession(student, LectioCredentials(autologinkey = "K-new", sessionId = "S-new"))
+        // ...and then its death arrives.
+        events.emitSessionExpired("http_login_page", generation = oldGeneration)
+        runBlocking { delay(100) }
+        assertEquals(AuthState.Authenticated(student), controller.authState.value)
+        assertEquals("K-new", store.loadCredentials(student.studentId)!!.autologinkey)
+        assertTrue(telemetry.lost.isEmpty())
+
+        // A death of the current login still wipes.
+        events.emitSessionExpired("http_login_page", generation = events.sessionGeneration)
+        awaitLost()
+        assertEquals(AuthState.Unauthenticated, controller.authState.value)
+    }
 }

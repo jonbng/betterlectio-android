@@ -90,7 +90,7 @@ class SessionController internal constructor(
                 signal.recovery?.let {
                     telemetry.sessionRecovery(it.trigger, it.outcome, it.durationMs)
                 }
-                handleSessionExpired(signal.detectionSource, signal.diagnostics)
+                handleSessionExpired(signal.detectionSource, signal.diagnostics, signal.generation)
             }
             .launchIn(scope)
         sessionEvents.sessionRecovery
@@ -106,7 +106,15 @@ class SessionController internal constructor(
     private fun handleSessionExpired(
         detectionSource: String,
         diagnostics: SessionEvents.SessionDiagnostics? = null,
+        generation: Long? = null,
     ) {
+        if (generation != null && generation != sessionEvents.sessionGeneration) {
+            // The request that saw the death belonged to a session that has since been
+            // replaced (the day-26 re-login installs over the old one) or cleared. Wiping now
+            // would end the fresh login for a death of the old one.
+            Timber.w("Ignoring a session expiry from an older session (%s)", detectionSource)
+            return
+        }
         val student = currentStudent
         if (student?.isDemo == true) return
         if (_authState.value !is AuthState.Authenticated && student == null) {
