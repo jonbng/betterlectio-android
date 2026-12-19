@@ -474,17 +474,31 @@ class ScheduleViewModel @Inject constructor(
 
     private val privateActions = PrivateEventActions(repository)
 
+    /**
+     * True while a save postback is running, even after the sheet was closed. Lectio writes
+     * share one in-flight slot ([PrivateEventActions]), so no new form may open meanwhile.
+     */
+    private var saveInFlight = false
+
+    /** A new form can't open while a save or delete is still talking to Lectio. */
+    private fun privateWriteBusy(): Boolean = saveInFlight || _state.value.deleting
+
     fun openPrivateEventSheet() {
+        if (privateWriteBusy()) return
         _state.update { it.copy(privateForm = PrivateEventForm.newForm(it.selectedDate)) }
     }
 
     fun openEditPrivateEvent(event: ScheduleEvent) {
+        if (privateWriteBusy()) return
         _state.update { it.copy(privateForm = PrivateEventForm.editForm(event)) }
     }
 
+    /**
+     * The sheet blocks swipe/scrim dismissal while saving, but if it is closed anyway (e.g. a
+     * system back gesture) the form is dropped for real, so it never lingers hidden. The save
+     * keeps running and its outcome then arrives as a snackbar on Skema instead.
+     */
     fun closePrivateEventSheet() {
-        // Never drop the sheet while a save is on its way: the outcome must be shown.
-        if (_state.value.privateForm?.saving == true) return
         _state.update { it.copy(privateForm = null) }
     }
 
@@ -506,9 +520,19 @@ class ScheduleViewModel @Inject constructor(
             updateForm { it.copy(error = message) }
             return
         }
+        if (privateWriteBusy()) {
+            updateForm { it.copy(saving = false, error = UiText.Res(R.string.private_event_busy)) }
+            return
+        }
+        saveInFlight = true
         updateForm { it.copy(saving = true, error = null) }
         viewModelScope.launch {
-            when (val outcome = privateActions.save(form)) {
+            val outcome = try {
+                privateActions.save(form)
+            } finally {
+                saveInFlight = false
+            }
+            when (outcome) {
                 is PrivateEventActions.SaveOutcome.Saved -> {
                     PostHog.capture(
                         event = if (outcome.isEdit) "private_event_updated" else "private_event_created",
@@ -531,13 +555,27 @@ class ScheduleViewModel @Inject constructor(
                     weekCache.clear()
                     refresh(force = true)
                 }
-                is PrivateEventActions.SaveOutcome.Failed -> updateForm {
-                    it.copy(saving = false, error = outcome.message)
-                }
-                is PrivateEventActions.SaveOutcome.Invalid -> updateForm {
-                    it.copy(saving = false, error = outcome.message)
-                }
-                PrivateEventActions.SaveOutcome.Busy -> Unit
+                is PrivateEventActions.SaveOutcome.Failed -> showSaveFailure(outcome.message)
+                is PrivateEventActions.SaveOutcome.Invalid -> showSaveFailure(outcome.message)
+                // Another write (a delete) holds the slot: unlock the button and say so,
+                // otherwise 'Gemmer…' would spin forever.
+                PrivateEventActions.SaveOutcome.Busy ->
+                    showSaveFailure(UiText.Res(R.string.private_event_busy))
+            }
+        }
+    }
+
+    /**
+     * A failed save goes back into the open form. If the student already closed the sheet,
+     * the failure must not vanish: it becomes a snackbar on Skema.
+     */
+    private fun showSaveFailure(message: UiText) {
+        _state.update { s ->
+            val open = s.privateForm
+            if (open != null) {
+                s.copy(privateForm = open.copy(saving = false, error = message))
+            } else {
+                s.copy(snackbar = UiText.Res(R.string.private_event_snack_save_failed))
             }
         }
     }
@@ -560,6 +598,12 @@ class ScheduleViewModel @Inject constructor(
     fun confirmDeletePrivateEvent() {
         val event = _state.value.deleteConfirm ?: return
         if (_state.value.deleting) return
+        if (saveInFlight) {
+            _state.update {
+                it.copy(deleteConfirm = null, deleteError = UiText.Res(R.string.private_event_busy))
+            }
+            return
+        }
         _state.update { it.copy(deleteConfirm = null, deleting = true, deleteError = null) }
         viewModelScope.launch {
             when (val outcome = privateActions.delete(event)) {

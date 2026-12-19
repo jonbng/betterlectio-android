@@ -29,6 +29,7 @@ class PrivateEventFormTest {
         val saved = mutableListOf<PrivateEventDraft>()
         val deleted = mutableListOf<ScheduleEvent>()
         var gate: CompletableDeferred<Unit>? = null
+        var deleteGate: CompletableDeferred<Unit>? = null
 
         override suspend fun savePrivateEvent(draft: PrivateEventDraft): AppResult<ScheduleEvent> {
             saved += draft
@@ -38,6 +39,7 @@ class PrivateEventFormTest {
 
         override suspend fun removePrivateEvent(event: ScheduleEvent): AppResult<Unit> {
             deleted += event
+            deleteGate?.await()
             return deleteResult
         }
 
@@ -173,6 +175,22 @@ class PrivateEventFormTest {
         writer.gate!!.complete(Unit)
         assertTrue(first.await() is PrivateEventActions.SaveOutcome.Saved)
         assertEquals(1, writer.saved.size)
+    }
+
+    @Test
+    fun save_during_delete_is_refused_and_slot_frees_afterwards() = runTest {
+        val writer = FakeWriter().apply { deleteGate = CompletableDeferred() }
+        val actions = PrivateEventActions(writer)
+        val ev = FakeWriter.event("AFT1")
+        val deleting = async { actions.delete(ev) }
+        yield()
+        // An update postback must never race a delete of the same appointment.
+        assertEquals(PrivateEventActions.SaveOutcome.Busy, actions.save(valid.copy(editingId = "AFT1")))
+        assertTrue(writer.saved.isEmpty())
+        writer.deleteGate!!.complete(Unit)
+        assertEquals(PrivateEventActions.DeleteOutcome.Deleted, deleting.await())
+        // Busy is not sticky: once the delete is done, a save goes through.
+        assertTrue(actions.save(valid) is PrivateEventActions.SaveOutcome.Saved)
     }
 
     @Test

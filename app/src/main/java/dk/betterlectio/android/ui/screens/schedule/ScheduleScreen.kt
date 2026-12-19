@@ -514,6 +514,8 @@ fun ScheduleScreen(
                         Spacer(Modifier.height(16.dp))
                         TextButton(
                             onClick = { viewModel.openEditPrivateEvent(event) },
+                            // No editing an appointment that is being deleted right now.
+                            enabled = !state.deleting,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(stringResource(R.string.private_event_edit))

@@ -696,6 +696,8 @@
     <string name="private_event_snack_created">Aftalen er oprettet</string>
     <string name="private_event_snack_updated">Aftalen er gemt</string>
     <string name="private_event_snack_deleted">Aftalen er slettet</string>
+    <string name="private_event_busy">Vent lige, der er allerede en ændring i gang i Lectio</string>
+    <string name="private_event_snack_save_failed">Aftalen blev ikke gemt. Prøv igen</string>
     <string name="private_event_starts">Starter</string>
     <string name="private_event_ends">Slutter</string>
     <string name="private_event_pick_date">Vælg dato</string>

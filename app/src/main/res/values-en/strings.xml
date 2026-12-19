@@ -698,6 +698,8 @@
     <string name="private_event_snack_created">Appointment created</string>
     <string name="private_event_snack_updated">Appointment saved</string>
     <string name="private_event_snack_deleted">Appointment deleted</string>
+    <string name="private_event_busy">Hold on, another change is still in progress in Lectio</string>
+    <string name="private_event_snack_save_failed">The appointment wasn\'t saved. Try again</string>
     <string name="private_event_starts">Starts</string>
     <string name="private_event_ends">Ends</string>
     <string name="private_event_pick_date">Choose date</string>
