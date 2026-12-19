@@ -5,6 +5,9 @@ import dk.betterlectio.android.core.lectio.LectioClient
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
+import dk.betterlectio.android.core.radar.ParserRadar
+import dk.betterlectio.android.core.radar.RadarInputs
+import dk.betterlectio.android.core.radar.RadarLayout
 import dk.betterlectio.android.feature.demo.DemoData
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -35,8 +38,11 @@ class GradeRepository @Inject constructor(
             when (val res = client.get(path)) {
                 is AppResult.Failure -> lastFailure = res
                 is AppResult.Success -> {
-                    cache.put(key, res.data.body)
-                    return AppResult.Success(GradeParser.parse(res.data.body))
+                    // Cached only once it parses: a page the parser throws on must not
+                    // keep failing from the cache.
+                    return ParserRadar.parse(RadarLayout.KARAKTERER, res.data.body, student, RadarInputs::grades) {
+                        GradeParser.parse(it)
+                    }.onSuccess { cache.put(key, res.data.body) }
                 }
             }
         }

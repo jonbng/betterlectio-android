@@ -9,6 +9,9 @@ import dk.betterlectio.android.core.lectio.scrape.LectioUrls
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
+import dk.betterlectio.android.core.radar.ParserRadar
+import dk.betterlectio.android.core.radar.RadarInputs
+import dk.betterlectio.android.core.radar.RadarLayout
 import dk.betterlectio.android.feature.demo.DemoData
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -34,8 +37,9 @@ class AssignmentRepository @Inject constructor(
                 res
             }
             is AppResult.Success -> {
-                cache.put(key, res.data.body)
-                AppResult.Success(AssignmentParser.parseList(res.data.body))
+                ParserRadar.parse(RadarLayout.OPGAVER, res.data.body, student, RadarInputs::opgaver) {
+                    AssignmentParser.parseList(it)
+                }.onSuccess { cache.put(key, res.data.body) }
             }
         }
     }

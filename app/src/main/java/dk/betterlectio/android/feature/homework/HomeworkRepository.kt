@@ -12,6 +12,9 @@ import dk.betterlectio.android.core.lectio.LectioClient
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
+import dk.betterlectio.android.core.radar.ParserRadar
+import dk.betterlectio.android.core.radar.RadarInputs
+import dk.betterlectio.android.core.radar.RadarLayout
 import dk.betterlectio.android.feature.demo.DemoData
 import dk.betterlectio.android.feature.supabase.HomeworkSyncStatus
 import dk.betterlectio.android.feature.supabase.SupabaseHomeworkService
@@ -94,11 +97,13 @@ class HomeworkRepository @Inject constructor(
                 res
             }
             is AppResult.Success -> {
-                cache.put(key, res.data.body)
-                offline.put(key, res.data.body)
-                AppResult.Success(
-                    HomeworkParser.parse(res.data.body).map { it.copy(done = isDone(student.studentId, it.id)) },
-                )
+                ParserRadar.parse(RadarLayout.LEKTIER, res.data.body, student, RadarInputs::lektier) {
+                    HomeworkParser.parse(it)
+                }.onSuccess {
+                    // Cached only once it parses (a page the parser throws on would keep failing).
+                    cache.put(key, res.data.body)
+                    offline.put(key, res.data.body)
+                }.map { items -> items.map { it.copy(done = isDone(student.studentId, it.id)) } }
             }
         }
     }

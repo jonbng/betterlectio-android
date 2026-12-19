@@ -94,7 +94,7 @@ class AssignmentsViewModel @Inject constructor(
                             "assignments",
                             "failure",
                             it,
-                            mapOf("failure_code" to res.error::class.simpleName.orEmpty()),
+                            mapOf("failure_code" to res.error.code),
                         )
                     }
                     _state.update { it.copy(loading = false, error = res.error) }

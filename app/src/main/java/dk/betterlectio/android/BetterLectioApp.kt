@@ -59,13 +59,15 @@ class BetterLectioApp : Application(), SingletonImageLoader.Factory {
                 debug = BuildConfig.DEBUG
                 errorTrackingConfig.autoCapture = true
                 addBeforeSend { event ->
-                    when {
-                        event.event in ALLOWED_POSTHOG_EVENTS -> event
-                        event.event in DEDUPED_POSTHOG_EVENTS && shouldSendOperational(event.event) -> event
-                        event.event in SAMPLED_POSTHOG_EVENTS && isInProductSample(event) -> event
-                        event.event == "\$exception" && shouldSendError(event) -> event
-                        else -> null
+                    val allowed = when {
+                        event.event in ALLOWED_POSTHOG_EVENTS -> true
+                        event.event in DEDUPED_POSTHOG_EVENTS && shouldSendOperational(event.event) -> true
+                        event.event in SAMPLED_POSTHOG_EVENTS && isInProductSample(event) -> true
+                        event.event == "\$exception" && shouldSendError(event) -> true
+                        else -> false
                     }
+                    // Every event: platform=android and $geoip_disable (AppAnalytics).
+                    if (allowed) event.copy(properties = AppAnalytics.withCommonProperties(event.properties).toMutableMap()) else null
                 }
             }
             PostHogAndroid.setup(this, posthogConfig)
@@ -130,7 +132,7 @@ class BetterLectioApp : Application(), SingletonImageLoader.Factory {
             "review_prompt_dismissed",
             "review_play_flow_requested",
             SessionTelemetry.EVENT_GATE,
-        )
+        ) + AppAnalytics.RADAR_EVENTS
         val DEDUPED_POSTHOG_EVENTS = setOf(
             AppAnalytics.Event.AUTH_LOGIN_FAILED,
             AppAnalytics.Event.AUTH_SESSION_LOST,

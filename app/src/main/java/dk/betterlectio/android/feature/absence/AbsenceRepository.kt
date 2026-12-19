@@ -6,6 +6,9 @@ import dk.betterlectio.android.core.lectio.scrape.SmartPostback
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
+import dk.betterlectio.android.core.radar.ParserRadar
+import dk.betterlectio.android.core.radar.RadarInputs
+import dk.betterlectio.android.core.radar.RadarLayout
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -55,9 +58,18 @@ class AbsenceRepository @Inject constructor(
                     }
                 }
                 is AppResult.Success -> {
+                    val parsed = ParserRadar.parse(
+                        RadarLayout.FRAVAER_OVERSIGT,
+                        res.data.body,
+                        student,
+                        { RadarInputs.fravaerOversigt(it.first) },
+                    ) { AbsenceParser.parseOverview(it) to AbsenceParser.parseTotals(it) }
+                    val (teams, totals) = when (parsed) {
+                        is AppResult.Failure -> return parsed
+                        is AppResult.Success -> parsed.data
+                    }
+                    // Cached only once it parses (a page the parser throws on would keep failing).
                     cache.put(key, res.data.body)
-                    val teams = AbsenceParser.parseOverview(res.data.body)
-                    val totals = AbsenceParser.parseTotals(res.data.body)
                     val regs = loadRegistrations()
                     return AppResult.Success(
                         AbsenceOverview(
@@ -83,7 +95,12 @@ class AbsenceRepository @Inject constructor(
         )
         for (path in paths) {
             when (val res = client.get(path)) {
-                is AppResult.Success -> return AppResult.Success(AbsenceParser.parseRegistrations(res.data.body))
+                is AppResult.Success -> return ParserRadar.parse(
+                    RadarLayout.FRAVAER_AARSAGER,
+                    res.data.body,
+                    student,
+                    RadarInputs::fravaerAarsager,
+                ) { AbsenceParser.parseRegistrations(it) }
                 is AppResult.Failure -> continue
             }
         }

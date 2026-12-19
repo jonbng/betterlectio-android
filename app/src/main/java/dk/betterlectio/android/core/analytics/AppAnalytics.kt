@@ -6,6 +6,9 @@ import com.posthog.PostHog
 import dk.betterlectio.android.core.lectio.session.SessionEvents
 import dk.betterlectio.android.BuildConfig
 import dk.betterlectio.android.core.model.Student
+import dk.betterlectio.android.core.radar.ParserRadar
+import dk.betterlectio.android.core.radar.ParserRunEvent
+import dk.betterlectio.android.core.remoteconfig.RemoteFallbackReporter
 import java.util.UUID
 
 /** Low-volume operational analytics shared by every Android surface. */
@@ -31,13 +34,52 @@ object AppAnalytics {
         const val AUTH_SESSION_RECOVERY = "auth_session_recovery"
         const val AUTH_LOGGED_OUT = "auth_logged_out"
         const val REFERRAL_SHARED = "referral_shared"
+        const val PARSER_RUN = ParserRunEvent.EVENT
     }
+
+    /**
+     * Lectio change radar events, sampled and deduped at the source. Both must
+     * pass BetterLectioApp's beforeSend allowlist, or the radar is blind.
+     */
+    val RADAR_EVENTS: Set<String> = setOf(Event.PARSER_RUN, RemoteFallbackReporter.EVENT)
+
+    const val PLATFORM = "android"
+    private const val GEOIP_DISABLE = "\$geoip_disable"
 
     fun configure(context: Context) {
         appContext = context.applicationContext
-        PostHog.register("platform", "android")
+        registerSuperProperties()
+        ParserRadar.configure(context, BuildConfig.VERSION_NAME, ::captureParserRun)
+    }
+
+    /**
+     * Properties every event carries. PostHog.reset() (logout) drops
+     * registered super properties, so [reset] registers them again, and the
+     * beforeSend hook stamps [withCommonProperties] on every event as well.
+     */
+    private fun registerSuperProperties() {
+        PostHog.register("platform", PLATFORM)
         PostHog.register("app_version", BuildConfig.VERSION_NAME)
         PostHog.register("app_build", BuildConfig.VERSION_CODE)
+        PostHog.register(GEOIP_DISABLE, true)
+    }
+
+    /**
+     * Applied to every outgoing event in BetterLectioApp's beforeSend hook:
+     * always `platform=android` (events captured right after a logout reset
+     * had none) and `$geoip_disable=true`, so PostHog's GeoIP step never
+     * attaches a location (the extension already sends it).
+     */
+    fun withCommonProperties(properties: Map<String, Any>?): Map<String, Any> {
+        val base = properties.orEmpty()
+        if (base["platform"] == PLATFORM && base[GEOIP_DISABLE] == true) return base
+        return base + mapOf("platform" to PLATFORM, GEOIP_DISABLE to true)
+    }
+
+    /** Sends one `parser_run` (properties built and sampled by the radar). */
+    fun captureParserRun(properties: Map<String, Any>) {
+        if (BuildConfig.ADMIN_BUILD) return
+        PostHog.capture(event = Event.PARSER_RUN, properties = properties)
     }
 
     fun identify(student: Student) {
@@ -242,6 +284,7 @@ object AppAnalytics {
             ?.remove("identify_fingerprint")
             ?.apply()
         PostHog.reset()
+        if (appContext != null) registerSuperProperties()
     }
 
     /** Starts delivery of queued events before logout changes the distinct ID. */

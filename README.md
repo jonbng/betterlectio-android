@@ -139,6 +139,18 @@ Run foundation tests:
 ./gradlew :app:testDebugUnitTest
 ```
 
+## Lectio change radar (`core/radar`)
+
+Every fresh Lectio page a repository parses goes through `ParserRadar.parse(layout, html, student, input) { parser }`:
+
+- The parse runs inline as before; a parser exception becomes `AppError.Parsing` (never a crash) and the page is only cached once it parsed.
+- On one low-priority background thread the result is judged against Lectio's own page (`PageContracts`, ports of the extension's `coverage()` rules for schedule, grades and both fravær tabs; for lektier and opgaver an empty parse is `suspect_empty` when the parser's anchor still has rows, or when the anchor is gone and the content area shows ≥ 3 rows).
+- One `parser_run` event (schema 2, shared with the extension and iOS) is sent: static codes, row buckets, numeric school id, `lectio_version` from `#s_m_VersionInfoLink`, `sample_rate` (ok runs 25 % per student/page/day, failures always, each deduped per day). Never names, text or URLs: `ParserRunEventTest` checks every event over the whole corpus.
+- Content is always shown; the one write derived from a parse (the backend schedule sync) is skipped when the verdict says lessons are missing (`missesContent`).
+- `AppError.code` is the stable, R8-proof `failure_code` (literal per subtype; `AppErrorCodeTest` pins it). After a release build, `scripts/check-release-telemetry-codes.sh` checks that the minified APK still carries every code. Every event carries `platform=android` and `$geoip_disable=true` (beforeSend hook).
+
+Adding a parsed page: add a `RadarLayout`, a `RadarInputs` mapping (with the parser's anchors), the repository hook and a corpus runner in `RadarCorpus`; `ParseHealthCorpusTest` then runs it over every fixture and adversarial mutation.
+
 ## Native message reactions
 
 Message reactions use ordinary Lectio replies and row-scoped message edits;

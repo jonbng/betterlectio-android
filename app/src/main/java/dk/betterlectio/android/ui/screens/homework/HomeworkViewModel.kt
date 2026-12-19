@@ -108,7 +108,7 @@ class HomeworkViewModel @Inject constructor(
                             "homework",
                             "failure",
                             it,
-                            mapOf("error_type" to (res.error::class.simpleName ?: "unknown")),
+                            mapOf("failure_code" to res.error.code),
                         )
                     }
                     if (reportFailure) reviewPromptCoordinator.reportRecentError()
