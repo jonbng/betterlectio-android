@@ -558,7 +558,7 @@ object AbsenceParser {
     }
 
     private fun parseRegisteredAt(raw: String): LocalDateTime? {
-        // "dd/MM-yyyy HH:mm …" — take first two tokens (date + time)
+        // Lectio's "03/02-2027 08:15 …" — take first two tokens (date + time)
         val parts = raw.trim().split(Regex("""\s+"""))
         if (parts.size >= 2) {
             LectioDateUtils.parseLectioDate("${parts[0]} ${parts[1]}")?.let { return it }

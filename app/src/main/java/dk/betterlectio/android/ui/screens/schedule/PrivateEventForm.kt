@@ -36,8 +36,11 @@ data class PrivateEventFormState(
 
 /** Pure rules for the form (unit-tested). */
 object PrivateEventForm {
-    /** Lectio's own field formats (privat_aftale.aspx); the write path expects exactly these. */
-    private val lectioDate = DateTimeFormatter.ofPattern("dd/MM-yyyy")
+    /**
+     * Lectio's own field formats (privat_aftale.aspx), e.g. "03/02-2027" and "08:15"; the write
+     * path expects exactly these. Students never type them: the sheet uses pickers.
+     */
+    private val lectioDate = DateTimeFormatter.ofPattern("dd/MM-uuuu")
     private val lectioTime = DateTimeFormatter.ofPattern("HH:mm")
 
     private val defaultDuration: Duration = Duration.ofHours(1)

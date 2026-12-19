@@ -105,8 +105,8 @@ object LessonDetailFallback {
 
 data class PrivateEventDraft(
     val title: String,
-    val startDate: String, // dd/MM-yyyy
-    val startTime: String, // HH:mm
+    val startDate: String, // Lectio's form format, e.g. 03/02-2027
+    val startTime: String, // e.g. 08:15
     val endDate: String,
     val endTime: String,
     val note: String = "",
