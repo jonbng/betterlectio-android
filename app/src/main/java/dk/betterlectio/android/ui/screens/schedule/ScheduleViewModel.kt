@@ -270,7 +270,7 @@ class ScheduleViewModel @Inject constructor(
                         "schedule",
                         "failure",
                         analyticsStartedAt,
-                        mapOf("error_type" to (res.error::class.simpleName ?: "unknown")),
+                        mapOf("failure_code" to res.error.code),
                     )
                     if (res.error is AppError.Unauthorized || res.error is AppError.SessionExpired) {
                         wearPublisher.publishStatus(WearSyncStatus.AUTH_REQUIRED)

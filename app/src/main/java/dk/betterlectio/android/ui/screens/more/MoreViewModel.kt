@@ -405,7 +405,7 @@ class MoreViewModel @Inject constructor(
                     "grades",
                     "failure",
                     analyticsStartedAt,
-                    mapOf("failure_code" to res.error::class.simpleName.orEmpty()),
+                    mapOf("failure_code" to res.error.code),
                 )
                 loadFailed(MoreDestination.GRADES, res.error, _state.value.gradesReport != null)
             }
@@ -466,7 +466,7 @@ class MoreViewModel @Inject constructor(
                     "absence",
                     "failure",
                     analyticsStartedAt,
-                    mapOf("failure_code" to res.error::class.simpleName.orEmpty()),
+                    mapOf("failure_code" to res.error.code),
                 )
                 loadFailed(MoreDestination.ABSENCE, res.error, _state.value.absence != null)
             }
@@ -979,7 +979,7 @@ class MoreViewModel @Inject constructor(
                     "module_stats",
                     "failure",
                     analyticsStartedAt,
-                    mapOf("failure_type" to res.error::class.simpleName.orEmpty()),
+                    mapOf("failure_code" to res.error.code),
                 )
                 loadFailed(MoreDestination.MODULE_STATS, res.error, _state.value.moduleStats.isNotEmpty())
             }

@@ -9,6 +9,9 @@ import dk.betterlectio.android.core.lectio.scrape.SmartPostback
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
+import dk.betterlectio.android.core.radar.ParserRadar
+import dk.betterlectio.android.core.radar.RadarInputs
+import dk.betterlectio.android.core.radar.RadarLayout
 import dk.betterlectio.android.core.util.LectioDateUtils
 import dk.betterlectio.android.feature.calendarfeed.CalendarFeedWeekSync
 import dk.betterlectio.android.feature.calendarfeed.SchoolYearGuard
@@ -77,13 +80,34 @@ class ScheduleRepository @Inject constructor(
                 res
             }
             is AppResult.Success -> {
+                // Judged below (off the main path) because the sync needs the verdict.
+                val parsed = when (
+                    val p = ParserRadar.parse(
+                        RadarLayout.SKEMA_WEEK,
+                        res.data.body,
+                        student,
+                        RadarInputs::schedule,
+                        judge = false,
+                    ) { ScheduleParser.parseWeek(it, year, week) }
+                ) {
+                    is AppResult.Failure -> return p
+                    is AppResult.Success -> p.data
+                }
+                // Cached only once it parses (a page the parser throws on would keep failing).
                 cache.put(cacheKey, res.data.body)
-                val weekData = localPrivate.mergeIntoWeek(ScheduleParser.parseWeek(res.data.body, year, week))
+                val weekData = localPrivate.mergeIntoWeek(parsed)
                 // Best-effort remote schedule sync (iOS: SupabaseScheduleService.syncWeek)
                 val events = weekData.days.flatMap { it.events }
                 val weekKey = ScheduleIdentity.weekKey(year, week)
                 val html = res.data.body
                 syncScope.launch {
+                    // Lectio change radar: a week whose parse is clearly missing lessons
+                    // Lectio shows must not replace the backend week (and the calendar feed).
+                    val verdict = ParserRadar.judge(html, student, RadarInputs.schedule(parsed))
+                    if (verdict.missesContent) {
+                        Timber.w("Skipping remote sync for %s: parse misses lessons (%s)", weekKey, verdict.reason)
+                        return@launch
+                    }
                     // Never write a page from another school year (selected in the Lectio
                     // session) or for a different week than requested: it would replace this
                     // week's lessons in the backend and in the student's calendar feed.

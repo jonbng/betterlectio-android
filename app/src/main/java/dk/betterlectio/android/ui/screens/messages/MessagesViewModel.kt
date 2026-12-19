@@ -166,7 +166,7 @@ class MessagesViewModel @Inject constructor(
                             "messages",
                             "failure",
                             it,
-                            mapOf("error_type" to (res.error::class.simpleName ?: "unknown")),
+                            mapOf("failure_code" to res.error.code),
                         )
                     }
                     _state.update {
