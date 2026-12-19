@@ -57,12 +57,29 @@ object MessageWriteVerifier {
      * Did a reply land? Compare against the entries the user saw before sending, so a reply
      * that repeats an earlier message ("ok") is not mistaken for the new one.
      */
-    fun replyLanded(before: List<ThreadEntry>, after: List<ThreadEntry>, body: String): Boolean {
+    fun replyLanded(before: List<ThreadEntry>, after: List<ThreadEntry>, body: String): Boolean =
+        replyLanded(
+            entryCountBefore = before.size,
+            matchesBefore = countMatches(before, body),
+            after = after,
+            body = body,
+        )
+
+    /**
+     * Same check from a persisted baseline (the outbox keeps counts, not entries), so it still
+     * works after the app was restarted between the send and the check.
+     */
+    fun replyLanded(
+        entryCountBefore: Int,
+        matchesBefore: Int,
+        after: List<ThreadEntry>,
+        body: String,
+    ): Boolean {
         if (snippet(body).isEmpty()) {
             // Attachment-only reply: the best signal is a new entry.
-            return after.size > before.size
+            return after.size > entryCountBefore
         }
-        return countMatches(after, body) > countMatches(before, body)
+        return countMatches(after, body) > matchesBefore
     }
 
     /**
