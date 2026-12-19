@@ -349,36 +349,10 @@ object MessageParser {
         parseAttachments(Jsoup.parse(html).body())
 
     /**
-     * iOS parseMessageFolders — custom folders from ListGridSelectionTree postbacks / mobile select.
+     * Every folder on the list page (fixed, hold and group folders); the defaults when Lectio's
+     * tree can't be read. See [MessageFolderParser].
      */
-    fun parseMessageFolders(html: String): List<MessageFolder> {
-        val doc = Jsoup.parse(html)
-        val folders = MessageFolder.defaults.toMutableList()
-        val seen = folders.map { it.id }.toMutableSet()
-
-        // Anchors with __doPostBack(..., 'folderId')
-        doc.select("a[href*=ListGridSelectionTree], a[onclick*=ListGridSelectionTree]").forEach { a ->
-            val onclick = a.attr("onclick") + a.attr("href")
-            val m = Regex("""['"](-?\d+)['"]\s*\)""").findAll(onclick).lastOrNull()
-                ?: Regex("""folders['"]?\s*,\s*['"](-?\d+)""").find(onclick)
-            val id = m?.groupValues?.get(1) ?: return@forEach
-            if (id in seen) return@forEach
-            val name = a.text().trim().ifBlank { return@forEach }
-            seen += id
-            folders += MessageFolder(id = id, displayName = name)
-        }
-
-        doc.select("select[id*=ListGridSelectionTree] option, select[name*=ListGridSelectionTree] option")
-            .forEach { opt ->
-                val id = opt.attr("value").trim()
-                if (id.isEmpty() || id in seen) return@forEach
-                val name = opt.text().trim().ifBlank { return@forEach }
-                seen += id
-                folders += MessageFolder(id = id, displayName = name)
-            }
-
-        return folders
-    }
+    fun parseMessageFolders(html: String): List<MessageFolder> = MessageFolderParser.parse(html).folders
 
     /**
      * Prefer **numeric** Lectio thread ids (iOS / extension), not the full

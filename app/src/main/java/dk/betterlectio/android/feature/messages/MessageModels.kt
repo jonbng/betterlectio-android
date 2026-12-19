@@ -4,10 +4,23 @@ import android.net.Uri
 import java.time.LocalDateTime
 import java.time.Instant
 
+/**
+ * One Lectio message folder. [id] is Lectio's folder id (the value of the
+ * `ListGridSelectionTree$folders` field): negative for the fixed folders, a long number for
+ * hold and group folders. Persisted things (offline rows, caches, drafts) only ever store the
+ * id, so the optional fields below never change what is on disk.
+ */
 data class MessageFolder(
     val id: String,
     val displayName: String,
+    /** Where the folder sits in Lectio's tree; null means a fixed folder (same as [MessageFolderGroup.FIXED]). */
+    val group: MessageFolderGroup? = null,
+    /** Unread count Lectio shows after the name ("2v Ma (3)"); 0 when there is none. */
+    val unreadCount: Int = 0,
 ) {
+    /** Fixed folders are the ones every student has (Nyeste, Ulæst, …). */
+    val isFixed: Boolean get() = group == null || group == MessageFolderGroup.FIXED
+
     companion object {
         val NEWEST = MessageFolder("-70", "Nyeste")
         val UNREAD = MessageFolder("-40", "Ulæst")
@@ -17,6 +30,24 @@ data class MessageFolder(
         val DELETED = MessageFolder("-60", "Alle slettede")
         val defaults = listOf(NEWEST, UNREAD, INBOX, FLAGGED, SENT, DELETED)
     }
+}
+
+/** The parts of Lectio's folder tree, in the order the folder picker shows them. */
+enum class MessageFolderGroup {
+    /** Nyeste, Ulæst, Egne beskeder, … */
+    FIXED,
+
+    /** One folder per hold ("2v Ma"); Lectio's "Hold" node, id -20. */
+    HOLD,
+
+    /** Groups the school made ("Alle 2v-elever"); "Indbyggede grupper", id -30. */
+    BUILT_IN_GROUPS,
+
+    /** Groups the student is in ("Studietur 2.g"); "Egne grupper", id -35. */
+    OWN_GROUPS,
+
+    /** A tree node Lectio may add later that none of the above matches. */
+    OTHER,
 }
 
 data class MessageThread(
