@@ -1,19 +1,40 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 12+ (API 31+). allowBackup="false" turns off cloud backup, but device-to-device
+    transfer still runs on API 31+, so session material is excluded from both explicitly.
+    Keep in sync with backup_rules.xml (BackupRulesTest checks both files).
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <!-- Encrypted Lectio session (autologinkeyV2, ASP.NET_SessionId, student, calendar token).
+             security-crypto stores its Tink keysets inside this same file; its master key lives in
+             AndroidKeyStore and never leaves the device, so a restored copy could never decrypt. -->
+        <exclude domain="sharedpref" path="lectio_secure_session.xml" />
+        <!-- security-crypto's EncryptedFile keyset prefs (not used today; excluded defensively). -->
+        <exclude domain="sharedpref" path="__androidx_security_crypto_encrypted_file_pref__.xml" />
+        <!-- Session liveness/rotation bookkeeping (SessionActivityStore). -->
+        <exclude domain="sharedpref" path="lectio_session_activity.xml" />
+        <!-- PostHog identify fingerprint + "had authenticated state" marker (AppAnalytics). -->
+        <exclude domain="sharedpref" path="posthog_observability.xml" />
+        <!-- Notification diff snapshots of the student's Lectio data (NotificationDiffWorker). -->
+        <exclude domain="sharedpref" path="notif_snapshots.xml" />
+        <!-- WebView profile: Lectio/UniLogin/MitID cookie DB, DOM storage, cache. -->
+        <exclude domain="root" path="app_webview/" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <!-- Encrypted Lectio session (autologinkeyV2, ASP.NET_SessionId, student, calendar token).
+             security-crypto stores its Tink keysets inside this same file; its master key lives in
+             AndroidKeyStore and never leaves the device, so a restored copy could never decrypt. -->
+        <exclude domain="sharedpref" path="lectio_secure_session.xml" />
+        <!-- security-crypto's EncryptedFile keyset prefs (not used today; excluded defensively). -->
+        <exclude domain="sharedpref" path="__androidx_security_crypto_encrypted_file_pref__.xml" />
+        <!-- Session liveness/rotation bookkeeping (SessionActivityStore). -->
+        <exclude domain="sharedpref" path="lectio_session_activity.xml" />
+        <!-- PostHog identify fingerprint + "had authenticated state" marker (AppAnalytics). -->
+        <exclude domain="sharedpref" path="posthog_observability.xml" />
+        <!-- Notification diff snapshots of the student's Lectio data (NotificationDiffWorker). -->
+        <exclude domain="sharedpref" path="notif_snapshots.xml" />
+        <!-- WebView profile: Lectio/UniLogin/MitID cookie DB, DOM storage, cache. -->
+        <exclude domain="root" path="app_webview/" />
     </device-transfer>
-    -->
 </data-extraction-rules>

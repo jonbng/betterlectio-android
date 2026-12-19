@@ -48,6 +48,12 @@ class SessionEvents @Inject constructor() {
         val detectionSource: String,
         val recovery: SessionRecovery? = null,
         val diagnostics: SessionDiagnostics? = null,
+        /**
+         * [sessionGeneration] when the request that saw the death started; null when the
+         * reporter does not know. A signal from an older generation is about a session that
+         * has since been replaced (a re-login) or cleared, and must not wipe the current one.
+         */
+        val generation: Long? = null,
     )
 
     private val generation = AtomicLong(0)
@@ -73,8 +79,9 @@ class SessionEvents @Inject constructor() {
         detectionSource: String,
         recovery: SessionRecovery? = null,
         diagnostics: SessionDiagnostics? = null,
+        generation: Long? = null,
     ) {
-        _sessionExpired.tryEmit(SessionExpired(detectionSource, recovery, diagnostics))
+        _sessionExpired.tryEmit(SessionExpired(detectionSource, recovery, diagnostics, generation))
     }
 
     fun emitSessionRecovery(trigger: String, outcome: String, durationMs: Long) {

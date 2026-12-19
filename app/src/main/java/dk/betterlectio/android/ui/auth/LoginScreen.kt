@@ -72,6 +72,8 @@ import dk.betterlectio.android.ui.components.AppListPrimary
 import dk.betterlectio.android.ui.components.AppListRow
 import dk.betterlectio.android.ui.components.AppListSecondary
 import dk.betterlectio.android.ui.components.EmptyBox
+import dk.betterlectio.android.ui.session.SessionResumeCopy
+import dk.betterlectio.android.ui.session.rememberLastSessionLossKind
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -390,6 +392,10 @@ private fun ResumeLoginContent(
     onDemo: () -> Unit,
 ) {
     val hint = state.lastSchool ?: return
+    // Lectio ended the login: say why (a week unused, the ~30-day limit, or Lectio's call)
+    // instead of a bare "session expired" that reads like the app broke.
+    val lossKind = if (hint.reason == LastSchoolReason.SESSION_EXPIRED) rememberLastSessionLossKind() else null
+    val expiredCopy = SessionResumeCopy.forLoss(lossKind)
     Scaffold { padding ->
         Column(
             Modifier
@@ -408,8 +414,7 @@ private fun ResumeLoginContent(
             Spacer(Modifier.height(16.dp))
             Text(
                 text = when (hint.reason) {
-                    LastSchoolReason.SESSION_EXPIRED ->
-                        stringResource(R.string.login_resume_session_expired_title)
+                    LastSchoolReason.SESSION_EXPIRED -> stringResource(expiredCopy.title)
                     LastSchoolReason.LOGGED_OUT ->
                         stringResource(R.string.login_resume_title)
                 },
@@ -420,8 +425,7 @@ private fun ResumeLoginContent(
             Spacer(Modifier.height(8.dp))
             Text(
                 text = when (hint.reason) {
-                    LastSchoolReason.SESSION_EXPIRED ->
-                        stringResource(R.string.login_resume_session_expired_subtitle)
+                    LastSchoolReason.SESSION_EXPIRED -> stringResource(expiredCopy.subtitle)
                     LastSchoolReason.LOGGED_OUT ->
                         stringResource(R.string.login_resume_subtitle)
                 },
@@ -479,10 +483,11 @@ private fun ResumeLoginContent(
 /**
  * Full-screen MitID session — not a flingable bottom sheet.
  * Dismiss only via explicit cancel / system back (same idea as Flutter UniLoginScreen).
+ * Also used by the session resume dialog and the lifetime heads-up (`ui/session`).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MitIdLoginDialog(
+internal fun MitIdLoginDialog(
     school: School,
     loggingIn: Boolean,
     appSwitchError: String?,

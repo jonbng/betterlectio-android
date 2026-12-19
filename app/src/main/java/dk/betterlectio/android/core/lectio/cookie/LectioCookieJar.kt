@@ -4,6 +4,7 @@ import dk.betterlectio.android.core.lectio.model.LectioCredentials
 import dk.betterlectio.android.core.lectio.model.LectioCredentials.Companion.COOKIE_AUTOLOGIN
 import dk.betterlectio.android.core.lectio.model.LectioCredentials.Companion.COOKIE_SESSION_ID
 import dk.betterlectio.android.core.lectio.model.LectioCredentials.Companion.PRIMARY_COOKIE_NAMES
+import java.time.Instant
 
 /**
  * Pure cookie merge rules for Lectio credentials.
@@ -12,8 +13,24 @@ import dk.betterlectio.android.core.lectio.model.LectioCredentials.Companion.PRI
  * - Only merge cookies for lectio.dk domains
  * - Empty primary cookie values are IGNORED (token-replay / stale concurrent races)
  * - Empty non-primary values delete the key
+ * - Cookies the server expires (Max-Age<=0 / past Expires) are never stored. A non-empty
+ *   primary only counts as expired on Max-Age<=0 or a delete-sentinel Expires: a phone clock
+ *   set ahead must never make us drop a freshly rotated autologinkeyV2 and keep the consumed one
+ * - When a name repeats in one response, the most specific host/path wins
  */
 object LectioCookieJar {
+
+    /** Result of merging one response's Set-Cookie headers. */
+    data class MergeResult(
+        /** Updated credentials, or null if nothing changed. */
+        val updated: LectioCredentials?,
+        /**
+         * Names the server deleted (`Max-Age<=0` / past `Expires`, no live replacement in the
+         * same response). Never stored; non-primary ones are dropped from the credentials,
+         * primary ones are left alone (revocation is detected by [containsAutologinRevocation]).
+         */
+        val deletions: List<String>,
+    )
 
     /**
      * @return updated credentials, or null if nothing changed.
@@ -22,18 +39,21 @@ object LectioCookieJar {
         current: LectioCredentials,
         setCookieHeaders: List<String>,
         responseHost: String?,
-    ): LectioCredentials? {
-        // Only merge cookies from the lectio.dk realm (iOS CookieManager).
-        if (!isLikelyLectioHost(responseHost)) return null
+    ): LectioCredentials? = merge(current, setCookieHeaders, responseHost).updated
 
-        val cookies = SetCookieParser.parse(setCookieHeaders, responseHost)
-            .filter { cookie ->
-                val domain = cookie.domain
-                domain == null ||
-                    SetCookieParser.isLectioDomain(domain) ||
-                    isLikelyLectioHost(responseHost)
-            }
-        if (cookies.isEmpty()) return null
+    fun merge(
+        current: LectioCredentials,
+        setCookieHeaders: List<String>,
+        responseHost: String?,
+        now: Instant = Instant.now(),
+    ): MergeResult {
+        // Only merge cookies from the lectio.dk realm (iOS CookieManager).
+        if (!isLikelyLectioHost(responseHost)) return MergeResult(null, emptyList())
+
+        val batch = SetCookieParser.parseBatch(setCookieHeaders, responseHost, now)
+        val cookies = batch.cookies.filter { cookie -> isMergeableDomain(cookie.domain) }
+        val deletions = batch.deletions
+        if (cookies.isEmpty() && deletions.isEmpty()) return MergeResult(null, emptyList())
 
         var autologinkey = current.autologinkey
         var sessionId = current.sessionId
@@ -64,6 +84,11 @@ object LectioCookieJar {
                 }
             }
         }
+        // An expired primary is the same invalidation signal as an empty one: keep the stored
+        // value and let the engine's revocation check decide. Other deleted names are dropped.
+        for (name in deletions) {
+            if (name != COOKIE_AUTOLOGIN && name != COOKIE_SESSION_ID) additional.remove(name)
+        }
 
         val next = LectioCredentials(
             autologinkey = autologinkey,
@@ -73,7 +98,10 @@ object LectioCookieJar {
             additionalCookies = additional,
         ).seededIsLoggedIn()
 
-        return if (next == current.seededIsLoggedIn()) null else next
+        return MergeResult(
+            updated = if (next == current.seededIsLoggedIn()) null else next,
+            deletions = deletions,
+        )
     }
 
     /**
@@ -85,6 +113,9 @@ object LectioCookieJar {
         return SetCookieParser.parse(setCookieHeaders, responseHost)
             .any { it.name == COOKIE_AUTOLOGIN && it.value.isEmpty() }
     }
+
+    private fun isMergeableDomain(domain: String?): Boolean =
+        domain == null || SetCookieParser.isLectioDomain(domain)
 
     private fun isLikelyLectioHost(host: String?): Boolean {
         if (host.isNullOrBlank()) return false

@@ -18,8 +18,8 @@
     <string name="login_demo">Prøv demo</string>
     <string name="login_resume_title">Log ind igen</string>
     <string name="login_resume_subtitle">Fortsæt med MitID på din skole.</string>
-    <string name="login_resume_session_expired_title">Din session er udløbet</string>
-    <string name="login_resume_session_expired_subtitle">Log ind med MitID for at fortsætte.</string>
+    <string name="login_resume_session_expired_title">Lectio har logget dig ud</string>
+    <string name="login_resume_session_expired_subtitle">Det var ikke noget, du gjorde. Log ind med MitID for at fortsætte.</string>
     <string name="login_resume_cta">Log ind igen, %1$s</string>
     <string name="login_choose_other_school">Vælg anden skole</string>
     <string name="settings_sync_subjects">Synkroniser fagfarver (Supabase)</string>
@@ -751,4 +751,16 @@
     <string name="clear_cache_confirm_title">Ryd cache?</string>
     <string name="clear_cache_confirm_body">Du bliver ikke logget ud.</string>
     <string name="link_open_failed">Kunne ikke åbne linket</string>
+    <!-- Session UX: why Lectio logged you out, day-26 heads-up, resume dialog -->
+    <string name="login_resume_inactive_title">Du er blevet logget ud</string>
+    <string name="login_resume_inactive_subtitle">Du har ikke brugt appen i over en uge, så Lectio har logget dig ud. Log ind med MitID igen.</string>
+    <string name="login_resume_lifetime_title">Tid til at logge ind igen</string>
+    <string name="login_resume_lifetime_subtitle">Lectio logger alle ud efter cirka en måned. Log ind med MitID igen, så kører det.</string>
+    <string name="session_lifetime_title_days">Lectio logger dig ud om ca. %1$d dage</string>
+    <string name="session_lifetime_title_soon">Lectio logger dig snart ud</string>
+    <string name="session_lifetime_body">Log ind igen nu, så det ikke sker midt i en time.</string>
+    <string name="session_lifetime_login_now">Log ind nu</string>
+    <string name="session_lifetime_later">Senere</string>
+    <string name="session_resume_login_again">Log ind igen</string>
+    <string name="session_resume_kept_hint">Det, du var i gang med, venter på dig, når du er logget ind igen.</string>
 </resources>
