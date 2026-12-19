@@ -9,6 +9,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
 import dk.betterlectio.android.core.cache.CacheFreshness
+import dk.betterlectio.android.feature.forside.NeedsYouRanking
+import dk.betterlectio.android.feature.forside.PendingOverviewTarget
 import dk.betterlectio.android.feature.homework.HomeworkDayGroup
 import dk.betterlectio.android.feature.homework.HomeworkItem
 import dk.betterlectio.android.feature.homework.HomeworkRepository
@@ -38,6 +40,7 @@ data class HomeworkUiState(
 class HomeworkViewModel @Inject constructor(
     private val repository: HomeworkRepository,
     private val settings: SettingsStore,
+    private val pendingOverviewTarget: PendingOverviewTarget,
     private val reviewPromptCoordinator: ReviewPromptCoordinator,
 ) : ViewModel() {
     private val _state = MutableStateFlow(HomeworkUiState())
@@ -53,6 +56,21 @@ class HomeworkViewModel @Inject constructor(
 
     init {
         refreshIfStale()
+        // Homework tapped in Skema's 'Brug for dig' → open it here.
+        viewModelScope.launch {
+            pendingOverviewTarget.pending.collect {
+                val target = pendingOverviewTarget.consumeIf { t -> t as? NeedsYouRanking.Target.Homework }
+                    ?: return@collect
+                openFromOverview(target.id)
+            }
+        }
+    }
+
+    private suspend fun openFromOverview(id: String) {
+        val item = _state.value.items.firstOrNull { it.id == id }
+            ?: (repository.load(forceRefresh = false) as? AppResult.Success)?.data?.firstOrNull { it.id == id }
+            ?: return // Not in the list (yet): the Lektier list itself is the best fallback.
+        select(item)
     }
 
     fun refresh(force: Boolean = false) {

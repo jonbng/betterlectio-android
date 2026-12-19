@@ -41,7 +41,7 @@
     <string name="empty_schedule">Ingen skemadata</string>
     <string name="empty_schedule_day">Ingen lektioner i dag</string>
     <string name="schedule_week_subtitle">%1$s · uge %2$d</string>
-    <string name="schedule_minutes_left">%1$d min</string>
+    <string name="schedule_minutes_left">%1$d min tilbage</string>
     <string name="schedule_in_minutes">om %1$d min</string>
     <string name="empty_messages">Ingen beskeder</string>
     <string name="empty_messages_hint">Når lærere eller klassen skriver, dukker det op her.</string>
@@ -408,7 +408,7 @@
     <string name="lesson_participants">Deltagere</string>
     <string name="lesson_participants_teachers">Lærere</string>
     <string name="lesson_participants_students">Elever</string>
-    <string name="lesson_empty">Ingen indhold</string>
+    <string name="lesson_empty">Intet indhold</string>
     <string name="lesson_resources">Ressourcer</string>
 
     <string name="grades_notes">Noter</string>
@@ -819,4 +819,67 @@
     <string name="whats_new_see_all">Se alle ændringer</string>
     <string name="whats_new_see_less">Vis kun det nye</string>
     <string name="whats_new_all_title">Alle ændringer</string>
+
+    <!-- Skema: private appointment form, lesson errors and the 'I dag' overview -->
+    <string name="private_event_end_before_start">Aftalen skal slutte efter den starter</string>
+    <string name="private_event_snack_created">Aftalen er oprettet</string>
+    <string name="private_event_snack_updated">Aftalen er gemt</string>
+    <string name="private_event_snack_deleted">Aftalen er slettet</string>
+    <string name="private_event_busy">Vent lige, der er allerede en ændring i gang i Lectio</string>
+    <string name="private_event_snack_save_failed">Aftalen blev ikke gemt. Prøv igen</string>
+    <string name="private_event_snack_maybe_saved">Vi ved ikke, om aftalen nåede frem til Lectio. Tjek skemaet, før du prøver igen</string>
+    <string name="private_event_starts">Starter</string>
+    <string name="private_event_ends">Slutter</string>
+    <string name="private_event_pick_date">Vælg dato</string>
+    <string name="private_event_pick_time">Vælg tidspunkt</string>
+    <string name="private_event_pick_start_time">Hvornår starter aftalen?</string>
+    <string name="private_event_pick_end_time">Hvornår slutter aftalen?</string>
+    <string name="private_event_pick_ok">OK</string>
+    <string name="private_event_saving">Gemmer…</string>
+    <string name="private_event_deleting">Sletter…</string>
+    <string name="private_event_delete_confirm_title">Slet aftalen?</string>
+    <string name="private_event_delete_confirm_body">Den bliver slettet i Lectio og forsvinder fra dit skema.</string>
+    <string name="private_event_delete_confirm_action">Slet</string>
+    <string name="lesson_load_failed">Kunne ikke hente lektionen</string>
+    <string name="lesson_open_in_lectio">Åbn i Lectio</string>
+    <string name="lesson_from_cache">Viser den seneste gemte version – Lectio kunne ikke nås.</string>
+    <string name="overview_title">I dag</string>
+    <string name="overview_collapse">Skjul overblikket resten af dagen</string>
+    <string name="overview_expand">Vis overblikket</string>
+    <string name="overview_now_running">I gang · %1$d min tilbage</string>
+    <string name="overview_next_in">Næste: %1$s om %2$d min</string>
+    <string name="overview_next_at">Næste: %1$s kl. %2$s</string>
+    <string name="overview_room">lokale %1$s</string>
+    <string name="overview_ends_at">slutter %1$s</string>
+    <string name="overview_after">Bagefter: %1$s kl. %2$s</string>
+    <string name="overview_done_today">Ikke flere timer i dag</string>
+    <string name="overview_no_lessons">Ingen timer i dag</string>
+    <string name="overview_needs_you_title">Brug for dig</string>
+    <string name="overview_needs_you_empty">Du er helt med – intet haster lige nu</string>
+    <string name="overview_needs_you_loading">Vi tjekker, om noget haster…</string>
+    <string name="overview_needs_you_unknown">Vi kan ikke se dine afleveringer og lektier lige nu. Prøv igen, når du er online.</string>
+    <string name="overview_show_all">Se alle (%1$d)</string>
+    <string name="overview_group_missing_cause">Mangler årsag</string>
+    <string name="overview_group_overdue">Overskredet</string>
+    <string name="overview_group_today">I dag</string>
+    <string name="overview_group_tomorrow">I morgen</string>
+    <string name="overview_group_this_week">Denne uge</string>
+    <string name="overview_absence_generic">Lektioner mangler fraværsårsag</string>
+    <string name="overview_absence_generic_meta">Se hvilke under Fravær</string>
+    <string name="overview_absence_summary">%1$d moduler mangler fraværsårsag</string>
+    <string name="overview_absence_lesson">Fravær uden årsag</string>
+    <string name="overview_deadline_was">Fristen var %1$s</string>
+    <string name="overview_deadline_today">Frist i dag kl. %1$s</string>
+    <string name="overview_kind_homework">Lektie</string>
+    <string name="overview_aktuelt_title">Aktuelt fra skolen</string>
+    <string name="overview_aktuelt_loading">Henter nyt fra skolen…</string>
+    <string name="overview_aktuelt_error">Kunne ikke hente nyt fra skolen</string>
+    <string name="overview_aktuelt_empty">Ingen nyheder fra skolen lige nu</string>
+    <string name="overview_aktuelt_stale">Viser det seneste, vi har – kunne ikke opdatere</string>
+    <string name="overview_open_in_lectio_label">%1$s (åbner Lectio)</string>
+    <string name="overview_link_open_failed">Ingen app kan åbne linket</string>
+    <plurals name="overview_needs_you_count">
+        <item quantity="one">%d ting</item>
+        <item quantity="other">%d ting</item>
+    </plurals>
 </resources>

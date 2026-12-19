@@ -90,6 +90,8 @@ fun TimelineDayView(
     dayStartHour: Int = REFERENCE_HOUR,
     dayEndHour: Int = 16,
     minuteHeight: Dp = 1.dp,
+    /** Scrolls with the day (e.g. the 'I dag' overview on today's page). */
+    header: (@Composable () -> Unit)? = null,
 ) {
     val allDay = events.filter { it.isAllDay }
     val timed = events.filter { !it.isAllDay }
@@ -114,19 +116,30 @@ fun TimelineDayView(
             )
         }
 
-        if (timed.isEmpty() && allDay.isEmpty()) {
-            EmptyDayState(Modifier.fillMaxSize())
+        if (timed.isEmpty()) {
+            if (header != null) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(scroll),
+                ) {
+                    header()
+                    if (allDay.isEmpty()) EmptyDayState(Modifier.fillMaxWidth())
+                }
+            } else if (allDay.isEmpty()) {
+                EmptyDayState(Modifier.fillMaxSize())
+            }
             return@Column
         }
 
-        if (timed.isEmpty()) return@Column
-
-        Box(
+        Column(
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .verticalScroll(scroll),
         ) {
+            header?.invoke()
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -560,6 +573,8 @@ fun StandardDayList(
     accentFor: (ScheduleEvent) -> Color,
     onEventClick: (ScheduleEvent) -> Unit,
     modifier: Modifier = Modifier,
+    /** Scrolls with the day (e.g. the 'I dag' overview on today's page). */
+    header: (@Composable () -> Unit)? = null,
 ) {
     val allDay = events.filter { it.isAllDay }
     val timed = events.filter { !it.isAllDay }
@@ -567,111 +582,124 @@ fun StandardDayList(
     val scroll = rememberScrollState()
 
     if (events.isEmpty()) {
-        EmptyDayState(modifier.fillMaxSize())
+        if (header != null) {
+            Column(modifier.fillMaxSize().verticalScroll(scroll)) {
+                header()
+                EmptyDayState(Modifier.fillMaxWidth())
+            }
+        } else {
+            EmptyDayState(modifier.fillMaxSize())
+        }
         return
     }
 
     Column(
         modifier
             .fillMaxSize()
-            .verticalScroll(scroll)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .verticalScroll(scroll),
     ) {
-        if (allDay.isNotEmpty()) {
-            AllDayStrip(
-                events = allDay,
-                displayTitle = displayTitle,
-                accentFor = accentFor,
-                onEventClick = onEventClick,
-            )
-        }
-        timed.forEach { event ->
-            val accent = accentFor(event)
-            val cancelled = event.status == EventStatus.CANCELLED
-            val bg = if (cancelled) {
-                scheme.surfaceVariant
-            } else {
-                scheme.surfaceContainerLow.scheduleWash(accent)
-            }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(bg)
-                    .clickable { onEventClick(event) }
-                    .padding(14.dp)
-                    .alpha(if (cancelled) 0.55f else 1f),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                LeadingAccentBar(if (cancelled) Color.Transparent else accent)
-                Spacer(Modifier.width(10.dp))
-                Icon(
-                    subjectIcon(displayTitle(event)),
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                    tint = accent.copy(alpha = 0.85f),
+        header?.invoke()
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (allDay.isNotEmpty()) {
+                AllDayStrip(
+                    events = allDay,
+                    displayTitle = displayTitle,
+                    accentFor = accentFor,
+                    onEventClick = onEventClick,
                 )
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        displayTitle(event),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textDecoration = if (cancelled) TextDecoration.LineThrough else null,
+            }
+            timed.forEach { event ->
+                val accent = accentFor(event)
+                val cancelled = event.status == EventStatus.CANCELLED
+                val bg = if (cancelled) {
+                    scheme.surfaceVariant
+                } else {
+                    scheme.surfaceContainerLow.scheduleWash(accent)
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(bg)
+                        .clickable { onEventClick(event) }
+                        .padding(14.dp)
+                        .alpha(if (cancelled) 0.55f else 1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LeadingAccentBar(if (cancelled) Color.Transparent else accent)
+                    Spacer(Modifier.width(10.dp))
+                    Icon(
+                        subjectIcon(displayTitle(event)),
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                        tint = accent.copy(alpha = 0.85f),
                     )
-                    lessonActivitySubtitle(event, displayTitle(event))?.let {
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
                         Text(
-                            it,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
+                            displayTitle(event),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
                             color = scheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            textDecoration = if (cancelled) TextDecoration.LineThrough else null,
                         )
-                    }
-                    Text(
-                        event.timeLabelText(),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.onSurfaceVariant,
-                    )
-                    val meta = listOfNotNull(event.room, event.teacher).joinToString(" · ")
-                    if (meta.isNotBlank()) {
+                        lessonActivitySubtitle(event, displayTitle(event))?.let {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = scheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Text(
-                            meta,
-                            style = MaterialTheme.typography.labelSmall,
+                            event.timeLabelText(),
+                            style = MaterialTheme.typography.labelMedium,
                             color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val meta = listOfNotNull(event.room, event.teacher).joinToString(" · ")
+                        if (meta.isNotBlank()) {
+                            Text(
+                                meta,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    event.teacher?.takeIf { it.isNotBlank() }?.let { t ->
+                        PersonAvatar(
+                            name = t,
+                            size = 28.dp,
+                            teacherNumericId = event.teacherId,
+                            kind = DirectoryEntityKind.TEACHER,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    if (event.status != EventStatus.NORMAL) {
+                        Icon(
+                            if (event.status == EventStatus.CANCELLED) Icons.Default.Cancel else Icons.Default.Error,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = if (event.status == EventStatus.CANCELLED) {
+                                Color(0xFFE53935)
+                            } else {
+                                Color(0xFFFF9800)
+                            },
                         )
                     }
-                }
-                event.teacher?.takeIf { it.isNotBlank() }?.let { t ->
-                    PersonAvatar(
-                        name = t,
-                        size = 28.dp,
-                        teacherNumericId = event.teacherId,
-                        kind = DirectoryEntityKind.TEACHER,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                }
-                if (event.status != EventStatus.NORMAL) {
-                    Icon(
-                        if (event.status == EventStatus.CANCELLED) Icons.Default.Cancel else Icons.Default.Error,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = if (event.status == EventStatus.CANCELLED) {
-                            Color(0xFFE53935)
-                        } else {
-                            Color(0xFFFF9800)
-                        },
-                    )
                 }
             }
+            Spacer(Modifier.height(80.dp))
         }
-        Spacer(Modifier.height(80.dp))
     }
 }

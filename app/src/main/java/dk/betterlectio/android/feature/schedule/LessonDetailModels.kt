@@ -1,5 +1,7 @@
 package dk.betterlectio.android.feature.schedule
 
+import dk.betterlectio.android.core.result.AppError
+import dk.betterlectio.android.core.result.AppResult
 import dk.betterlectio.android.feature.directory.DirectoryEntity
 import dk.betterlectio.android.feature.directory.DirectoryEntityKind
 
@@ -52,7 +54,54 @@ data class LessonDetail(
     val resources: List<LessonResource> = emptyList(),
     /** Hold element id (`HE123`) from activity detail nav — used to load members.aspx. */
     val holdId: String? = null,
+    /**
+     * True when Lectio couldn't be reached and this is the last copy we fetched of the
+     * lesson page. The sheet says so instead of passing old content off as current.
+     */
+    val isFromCache: Boolean = false,
 )
+
+/**
+ * What the lesson sheet gets when aktivitetforside2 can't be fetched (offline, session).
+ * A failure stays a failure, so the sheet can say 'Kunne ikke hente lektionen' instead of
+ * pretending the lesson is empty. Pure, unit-tested.
+ */
+object LessonDetailFallback {
+
+    /** The schedule brick's own note/homework: shown under the error so nothing is lost. */
+    fun fromEvent(event: ScheduleEvent): LessonDetail = LessonDetail(
+        eventId = event.id,
+        title = event.title,
+        note = event.notes,
+        homework = event.homework,
+        contentBlocks = listOfNotNull(
+            event.homework?.takeIf { it.isNotBlank() }?.let {
+                LessonContentBlock("paragraph", it, isHomework = true)
+            },
+        ),
+    )
+
+    /**
+     * A cached copy of the lesson page wins (marked [LessonDetail.isFromCache]); without
+     * one the original [error] is returned.
+     */
+    fun onFetchFailure(
+        event: ScheduleEvent,
+        error: AppError,
+        cachedHtml: String?,
+        parse: (String) -> LessonDetail,
+    ): AppResult<LessonDetail> {
+        val html = cachedHtml?.takeIf { it.isNotBlank() } ?: return AppResult.Failure(error)
+        val parsed = runCatching { parse(html) }.getOrNull() ?: return AppResult.Failure(error)
+        return AppResult.Success(
+            parsed.copy(
+                note = parsed.note ?: event.notes,
+                homework = parsed.homework ?: event.homework,
+                isFromCache = true,
+            ),
+        )
+    }
+}
 
 data class PrivateEventDraft(
     val title: String,

@@ -19,6 +19,8 @@ import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
 import dk.betterlectio.android.feature.absence.AbsenceCauseForm
 import dk.betterlectio.android.feature.absence.AbsenceRegistration
+import dk.betterlectio.android.feature.forside.NeedsYouRanking
+import dk.betterlectio.android.feature.forside.PendingOverviewTarget
 import dk.betterlectio.android.feature.absence.AbsenceOverview
 import dk.betterlectio.android.feature.absence.AbsenceRepository
 import dk.betterlectio.android.feature.feedback.FeedbackOpenRequests
@@ -183,6 +185,7 @@ class MoreViewModel @Inject constructor(
     private val feedbackOpenRequests: FeedbackOpenRequests,
     private val liveLessonNotifier: LiveLessonNotifier,
     private val liveLessonScheduler: LiveLessonScheduler,
+    private val pendingOverviewTarget: PendingOverviewTarget,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -193,7 +196,18 @@ class MoreViewModel @Inject constructor(
     )
     val state: StateFlow<MoreUiState> = _state.asStateFlow()
 
+    /** When Skema's 'Brug for dig' last opened Fravær (elapsedRealtime ms). */
+    private var overviewOpenedAtMs = 0L
+
     init {
+        // 'Mangler årsag' tapped in Skema's 'Brug for dig' → open Fravær.
+        viewModelScope.launch {
+            pendingOverviewTarget.pending.collect {
+                pendingOverviewTarget.consumeIf { t -> t as? NeedsYouRanking.Target.Absence } ?: return@collect
+                overviewOpenedAtMs = SystemClock.elapsedRealtime()
+                navigate(MoreDestination.ABSENCE)
+            }
+        }
         viewModelScope.launch {
             when (val res = studiekortRepo.loadCardScraped()) {
                 is AppResult.Success -> _state.update {
@@ -314,6 +328,8 @@ class MoreViewModel @Inject constructor(
 
     /** Jump straight to the top-level More menu (used when reselecting the More tab). */
     fun popToRoot() {
+        // Re-entering the tab pops to the menu; don't undo Fravær that Skema just opened.
+        if (SystemClock.elapsedRealtime() - overviewOpenedAtMs < OVERVIEW_OPEN_GRACE_MS) return
         _state.update {
             it.copy(
                 destination = MoreDestination.ROOT,
@@ -1246,5 +1262,9 @@ class MoreViewModel @Inject constructor(
             kotlinx.coroutines.delay(2000)
             _state.update { it.copy(referralCopied = false) }
         }
+    }
+
+    private companion object {
+        const val OVERVIEW_OPEN_GRACE_MS = 1_500L
     }
 }

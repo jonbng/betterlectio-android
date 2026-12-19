@@ -52,6 +52,8 @@ import dk.betterlectio.android.core.remoteconfig.ui.RemoteConfigRefresher
 import dk.betterlectio.android.core.remoteconfig.ui.RemotePageGate
 import dk.betterlectio.android.feature.directory.DirectoryEntity
 import dk.betterlectio.android.feature.feedback.ShakeInteractionGate
+import dk.betterlectio.android.feature.forside.NeedsYouRanking
+import dk.betterlectio.android.feature.forside.PendingOverviewTarget
 import dk.betterlectio.android.feature.messages.MessageRepository
 import dk.betterlectio.android.feature.review.ReviewPromptCoordinator
 import dk.betterlectio.android.feature.settings.SettingsStore
@@ -121,6 +123,7 @@ private fun AuthenticatedShell(
     val settingsStore = remember { entryPoint.settingsStore() }
     val reviewPromptCoordinator = remember { entryPoint.reviewPromptCoordinator() }
     val shakeGate = remember { entryPoint.shakeInteractionGate() }
+    val pendingOverviewTarget = remember { entryPoint.pendingOverviewTarget() }
     val unreadCount by messageRepository.unreadCount.collectAsStateWithLifecycle()
     val reviewPromptVisible by reviewPromptCoordinator.softPromptVisible.collectAsStateWithLifecycle()
 
@@ -150,6 +153,25 @@ private fun AuthenticatedShell(
 
     // Remote kill switch: fetch on foreground + 10 min TTL. Fail-open: no RPC = no rules.
     RemoteConfigRefresher()
+
+    // 'Brug for dig' rows on Skema → the tab that handles them (the screen's view model
+    // picks up the exact item from PendingOverviewTarget).
+    LaunchedEffect(pendingOverviewTarget) {
+        pendingOverviewTarget.tabRequests.collect { target ->
+            val destination = when (target) {
+                NeedsYouRanking.Target.Absence -> AppDestination.More
+                is NeedsYouRanking.Target.Assignment -> AppDestination.Assignments
+                is NeedsYouRanking.Target.Homework -> AppDestination.Homework
+            }
+            navController.navigate(destination.route) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
 
     // Defer launch bookkeeping + extension invite until onboarding is done
     // so they never stack over the first-run gate.
@@ -412,4 +434,5 @@ interface AuthenticatedShellEntryPoint {
     fun settingsStore(): SettingsStore
     fun reviewPromptCoordinator(): ReviewPromptCoordinator
     fun shakeInteractionGate(): ShakeInteractionGate
+    fun pendingOverviewTarget(): PendingOverviewTarget
 }

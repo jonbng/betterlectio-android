@@ -14,6 +14,8 @@ import dk.betterlectio.android.feature.assignments.AssignmentFilter
 import dk.betterlectio.android.feature.assignments.AssignmentItem
 import dk.betterlectio.android.feature.assignments.AssignmentRepository
 import dk.betterlectio.android.feature.assignments.matches
+import dk.betterlectio.android.feature.forside.NeedsYouRanking
+import dk.betterlectio.android.feature.forside.PendingOverviewTarget
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +36,7 @@ data class AssignmentsUiState(
 @HiltViewModel
 class AssignmentsViewModel @Inject constructor(
     private val repository: AssignmentRepository,
+    private val pendingOverviewTarget: PendingOverviewTarget,
 ) : ViewModel() {
     private val _state = MutableStateFlow(AssignmentsUiState())
     val state: StateFlow<AssignmentsUiState> = _state.asStateFlow()
@@ -42,6 +45,21 @@ class AssignmentsViewModel @Inject constructor(
 
     init {
         refreshIfStale()
+        // A hand-in tapped in Skema's 'Brug for dig' → open it here.
+        viewModelScope.launch {
+            pendingOverviewTarget.pending.collect {
+                val target = pendingOverviewTarget.consumeIf { t -> t as? NeedsYouRanking.Target.Assignment }
+                    ?: return@collect
+                openFromOverview(target.id)
+            }
+        }
+    }
+
+    private suspend fun openFromOverview(id: String) {
+        val item = _state.value.items.firstOrNull { it.id == id }
+            ?: (repository.load(forceRefresh = false) as? AppResult.Success)?.data?.firstOrNull { it.id == id }
+            ?: return // Not in the list (yet): the Opgaver list itself is the best fallback.
+        openDetail(item)
     }
 
     fun refresh(force: Boolean = false) {
