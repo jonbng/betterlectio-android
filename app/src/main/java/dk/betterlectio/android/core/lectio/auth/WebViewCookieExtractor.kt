@@ -160,11 +160,15 @@ class AndroidWebViewCookieExtractor @Inject constructor(
          *
          * `CookieManager.getCookie` only says which cookies would be sent to a URL, not their
          * host or path, so both are inferred from where a value shows up:
-         * - host: a value seen on `www.lectio.dk` beats one only seen on `lectio.dk`, and one seen
-         *   only on www (a host-only cookie) beats one also seen on the apex (a Domain cookie);
-         * - path: a cookie is sent to every URL under its path, so its path is the common
-         *   directory of all probes it appeared on. The longest such path wins;
-         * - then the value from the later probe.
+         * 1. host: a value seen on `www.lectio.dk` beats one only seen on `lectio.dk`;
+         * 2. path: a cookie is sent to every URL under its path, so its path is the common
+         *    directory of all probes it appeared on. The longest such path wins, because
+         *    Chromium sends the longest-path cookie first (RFC 6265) and ASP.NET reads the first
+         *    occurrence, so that is the value Lectio honours and rotates;
+         * 3. only at equal path: one seen only on www (a host-only cookie) beats one also seen on
+         *    the apex (a Domain cookie). This must never outrank path, or a leftover host-only
+         *    root key would beat the Domain key on the school path that Lectio actually reads;
+         * 4. then the value from the later probe.
          */
         internal fun mergeProbeCookies(probes: List<Pair<String, String>>): LinkedHashMap<String, String> {
             val sightings = LinkedHashMap<Pair<String, String>, Sighting>()
@@ -204,8 +208,9 @@ class AndroidWebViewCookieExtractor @Inject constructor(
 
         private class Rank(val onWww: Int, val hostOnly: Int, val pathLength: Int, val order: Int)
 
+        /** Host, then path length, then host-only as a tie-break at equal path, then probe order. */
         private val RANK_ORDER: Comparator<Rank> =
-            compareBy<Rank>({ it.onWww }, { it.hostOnly }, { it.pathLength }, { it.order })
+            compareBy<Rank>({ it.onWww }, { it.pathLength }, { it.hostOnly }, { it.order })
 
         /** "/lectio/94/forside.aspx" → "/lectio/94/"; "" or null → "/". */
         private fun probeDirectory(path: String?): String {

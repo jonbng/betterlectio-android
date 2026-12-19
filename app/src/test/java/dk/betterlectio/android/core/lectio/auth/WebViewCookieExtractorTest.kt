@@ -6,8 +6,8 @@ import java.net.URI
 
 /**
  * Duplicate cookie names across CookieManager probes: the value that www.lectio.dk would really
- * use (most specific host, then longest path, then the later probe) must win, never a stale
- * apex/root copy that happens to come later in the probe list.
+ * use (www host, then longest path, then host-only at equal path, then the later probe) must win,
+ * never a stale apex/root copy that happens to come later in the probe list.
  */
 class WebViewCookieExtractorTest {
 
@@ -80,6 +80,19 @@ class WebViewCookieExtractorTest {
             ),
         )
         assertEquals("WWW", result["autologinkeyV2"])
+    }
+
+    @Test
+    fun domain_cookie_on_the_school_path_beats_a_host_only_root_cookie() {
+        // Chromium sends B first (longer path) and ASP.NET reads the first occurrence, so B is
+        // the key Lectio honours and rotates. Host-only must only break ties at equal path.
+        val result = extract(
+            listOf(
+                JarCookie("autologinkeyV2", "A", host = "www.lectio.dk", path = "/"),
+                JarCookie("autologinkeyV2", "B", host = "lectio.dk", domainCookie = true, path = "/lectio/94/"),
+            ),
+        )
+        assertEquals("B", result["autologinkeyV2"])
     }
 
     @Test
