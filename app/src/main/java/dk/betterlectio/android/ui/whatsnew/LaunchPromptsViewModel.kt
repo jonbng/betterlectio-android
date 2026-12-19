@@ -78,6 +78,9 @@ class LaunchPromptsViewModel @Inject constructor(
         started = true
         analyticsEnabled = !student.isDemo
         val launches = permissionStore.recordAuthenticatedLaunch()
+        // Someone who goes through onboarding on this launch is new here (first login, or
+        // the app's data was cleared): nothing is "new" to them yet.
+        val onboardedBefore = settingsStore.onboardingCompleted.value
         viewModelScope.launch {
             val today = LocalDate.now()
             // One prompt a day: the day the sheet showed, rating and referral wait.
@@ -91,7 +94,7 @@ class LaunchPromptsViewModel @Inject constructor(
             val decision = WhatsNewPolicy.decide(
                 installedVersion = BuildConfig.VERSION_NAME,
                 lastSeenVersion = whatsNewStore.lastSeenVersion(),
-                freshInstall = isFreshInstall(),
+                freshInstall = !onboardedBefore || isFreshInstall(),
                 catalog = catalog,
                 today = today,
                 otherPromptShownOn = listOf(
