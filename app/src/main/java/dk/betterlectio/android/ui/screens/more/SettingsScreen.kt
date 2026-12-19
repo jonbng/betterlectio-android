@@ -3,6 +3,24 @@ package dk.betterlectio.android.ui.screens.more
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.Manifest
+import android.os.SystemClock
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import dk.betterlectio.android.feature.notifications.NotificationAccess
+import dk.betterlectio.android.feature.notifications.NotificationAccess.findActivity
+import dk.betterlectio.android.feature.notifications.NotificationPermissionPromptPolicy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -243,6 +261,10 @@ internal fun SettingsContent(
     val notificationHistory by viewModel.notificationHistory.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var confirmClearCache by remember { mutableStateOf(false) }
+    val notificationAccess = rememberNotificationAccessActions(viewModel)
+    val notifAccess = notificationAccess.state
+    // Blocked on the phone: the switches keep their stored values but read as inactive.
+    val notifSwitchAlpha = if (notifAccess.enabled) 1f else DISABLED_SWITCH_ALPHA
     LazyColumn(
         state = listState,
         modifier = Modifier
@@ -353,61 +375,65 @@ internal fun SettingsContent(
         }
 
         item { SectionHeader(stringResource(R.string.settings_notifications)) }
+        if (!notifAccess.enabled) {
+            item(key = "notif-access-off") {
+                NotificationsOffBanner(onEnable = notificationAccess.enable)
+            }
+        }
         item {
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.settings_notif_events)) },
-                trailingContent = {
-                    Switch(checked = notifEvents, onCheckedChange = viewModel::setNotifEvents)
-                },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
-            )
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.settings_notif_messages)) },
-                trailingContent = {
-                    Switch(checked = notifMessages, onCheckedChange = viewModel::setNotifMessages)
-                },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
-            )
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.settings_notif_assignments)) },
-                trailingContent = {
-                    Switch(checked = notifAssignments, onCheckedChange = viewModel::setNotifAssignments)
-                },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
-            )
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.settings_notif_deadline_reminders)) },
-                supportingContent = { Text(stringResource(R.string.settings_notif_deadline_reminders_hint)) },
-                trailingContent = {
-                    Switch(
-                        checked = notifDeadlineReminders,
-                        onCheckedChange = viewModel::setNotifDeadlineReminders,
-                    )
-                },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
-            )
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.settings_notif_homework_reminder)) },
-                supportingContent = { Text(stringResource(R.string.settings_notif_homework_reminder_hint)) },
-                trailingContent = {
-                    Switch(
-                        checked = notifHomeworkReminder,
-                        onCheckedChange = viewModel::setNotifHomeworkReminder,
-                    )
-                },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
-            )
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.settings_notif_live_lesson)) },
-                supportingContent = { Text(stringResource(R.string.settings_notif_live_lesson_hint)) },
-                trailingContent = {
-                    Switch(
-                        checked = notifLiveLesson,
-                        onCheckedChange = viewModel::setNotifLiveLesson,
-                    )
-                },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
-            )
+            Column(Modifier.alpha(notifSwitchAlpha)) {
+                NotificationSwitchRow(
+                    title = stringResource(R.string.settings_notif_events),
+                    checked = notifEvents,
+                    onCheckedChange = viewModel::setNotifEvents,
+                    blockedOnPhone = notifEvents &&
+                        notifAccess.channelBlocked(NotificationAccess.CHANNEL_UPDATES),
+                    onOpenPhoneSettings = { notificationAccess.openSettings(NotificationAccess.CHANNEL_UPDATES) },
+                )
+                NotificationSwitchRow(
+                    title = stringResource(R.string.settings_notif_messages),
+                    checked = notifMessages,
+                    onCheckedChange = viewModel::setNotifMessages,
+                    blockedOnPhone = notifMessages &&
+                        notifAccess.channelBlocked(NotificationAccess.CHANNEL_UPDATES),
+                    onOpenPhoneSettings = { notificationAccess.openSettings(NotificationAccess.CHANNEL_UPDATES) },
+                )
+                NotificationSwitchRow(
+                    title = stringResource(R.string.settings_notif_assignments),
+                    checked = notifAssignments,
+                    onCheckedChange = viewModel::setNotifAssignments,
+                    blockedOnPhone = notifAssignments &&
+                        notifAccess.channelBlocked(NotificationAccess.CHANNEL_UPDATES),
+                    onOpenPhoneSettings = { notificationAccess.openSettings(NotificationAccess.CHANNEL_UPDATES) },
+                )
+                NotificationSwitchRow(
+                    title = stringResource(R.string.settings_notif_deadline_reminders),
+                    hint = stringResource(R.string.settings_notif_deadline_reminders_hint),
+                    checked = notifDeadlineReminders,
+                    onCheckedChange = viewModel::setNotifDeadlineReminders,
+                    blockedOnPhone = notifDeadlineReminders &&
+                        notifAccess.channelBlocked(NotificationAccess.CHANNEL_REMINDERS),
+                    onOpenPhoneSettings = { notificationAccess.openSettings(NotificationAccess.CHANNEL_REMINDERS) },
+                )
+                NotificationSwitchRow(
+                    title = stringResource(R.string.settings_notif_homework_reminder),
+                    hint = stringResource(R.string.settings_notif_homework_reminder_hint),
+                    checked = notifHomeworkReminder,
+                    onCheckedChange = viewModel::setNotifHomeworkReminder,
+                    blockedOnPhone = notifHomeworkReminder &&
+                        notifAccess.channelBlocked(NotificationAccess.CHANNEL_REMINDERS),
+                    onOpenPhoneSettings = { notificationAccess.openSettings(NotificationAccess.CHANNEL_REMINDERS) },
+                )
+                NotificationSwitchRow(
+                    title = stringResource(R.string.settings_notif_live_lesson),
+                    hint = stringResource(R.string.settings_notif_live_lesson_hint),
+                    checked = notifLiveLesson,
+                    onCheckedChange = viewModel::setNotifLiveLesson,
+                    blockedOnPhone = notifLiveLesson &&
+                        notifAccess.channelBlocked(NotificationAccess.CHANNEL_LIVE_LESSON),
+                    onOpenPhoneSettings = { notificationAccess.openSettings(NotificationAccess.CHANNEL_LIVE_LESSON) },
+                )
+            }
             AppListDivider()
         }
 
@@ -524,6 +550,169 @@ internal fun SettingsContent(
             onDismiss = { confirmClearCache = false },
         )
     }
+}
+
+private const val DISABLED_SWITCH_ALPHA = 0.5f
+
+/** Phone-level notification access as Settings sees it, plus "Slå til" and the settings link. */
+private class NotificationAccessActions(
+    val state: NotificationAccess.State,
+    val enable: () -> Unit,
+    val openSettings: (channelId: String?) -> Unit,
+)
+
+/**
+ * Re-reads access on every resume (back from the phone's settings or the system dialog).
+ * "Slå til" shows Android's dialog while it still can, otherwise opens the app's notification
+ * settings; a dialog that answers "no" without showing itself also lands in settings.
+ */
+@Composable
+private fun rememberNotificationAccessActions(viewModel: MoreViewModel): NotificationAccessActions {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    var state by remember { mutableStateOf(NotificationAccess.state(context)) }
+    var requestedAt by remember { mutableLongStateOf(0L) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        state = NotificationAccess.state(context)
+    }
+    val openSettings: (String?) -> Unit = { channelId ->
+        if (!NotificationAccess.openAppNotificationSettings(context, channelId)) {
+            viewModel.showMessage(UiText.Res(R.string.settings_notif_open_settings_failed))
+        }
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val withoutDialog = !granted && NotificationPermissionPromptPolicy.deniedWithoutDialog(
+            shouldShowRationale = activity?.let(NotificationAccess::shouldShowRationale) ?: false,
+            answeredAfterMs = SystemClock.elapsedRealtime() - requestedAt,
+        )
+        viewModel.onNotificationPermissionResult(granted, sentToSettings = withoutDialog)
+        if (withoutDialog) openSettings(null)
+        state = NotificationAccess.state(context)
+    }
+    val enable: () -> Unit = {
+        val action = activity
+            ?.let { NotificationAccess.nextAction(it, viewModel.notificationSystemDenials()) }
+            ?: NotificationAccess.Action.OPEN_SETTINGS
+        when (action) {
+            NotificationAccess.Action.REQUEST_PERMISSION -> {
+                viewModel.onNotificationAccessAction("enable")
+                requestedAt = SystemClock.elapsedRealtime()
+                launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            NotificationAccess.Action.OPEN_SETTINGS -> {
+                viewModel.onNotificationAccessAction("open_settings")
+                openSettings(null)
+            }
+            NotificationAccess.Action.NONE -> {
+                state = NotificationAccess.state(context)
+            }
+        }
+    }
+    return NotificationAccessActions(state = state, enable = enable, openSettings = openSettings)
+}
+
+/** Top of Notifikationer while the phone blocks the app's notifications. */
+@Composable
+private fun NotificationsOffBanner(onEnable: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+    ) {
+        Row(
+            Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(
+                Icons.Outlined.NotificationsOff,
+                contentDescription = null,
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .size(22.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.settings_notif_off_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    stringResource(R.string.settings_notif_off_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(onClick = onEnable) {
+                    Text(stringResource(R.string.settings_notif_off_enable))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * One notification switch. [blockedOnPhone]: this kind is on in the app but its channel is
+ * switched off in the phone's settings, so nothing would arrive; the line links there.
+ */
+@Composable
+private fun NotificationSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    blockedOnPhone: Boolean,
+    onOpenPhoneSettings: () -> Unit,
+    hint: String? = null,
+) {
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = if (hint == null && !blockedOnPhone) {
+            null
+        } else {
+            {
+                Column {
+                    if (hint != null) Text(hint)
+                    if (blockedOnPhone) {
+                        val openLabel = stringResource(R.string.settings_notif_open_settings)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .padding(top = if (hint != null) 4.dp else 0.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = openLabel,
+                                    onClick = onOpenPhoneSettings,
+                                )
+                                .padding(vertical = 6.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.settings_notif_channel_blocked),
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        trailingContent = {
+            Switch(checked = checked, onCheckedChange = onCheckedChange)
+        },
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+    )
 }
 
 /** Settings → Fag: names and colours per subject, sync and reset. */

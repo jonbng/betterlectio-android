@@ -22,7 +22,7 @@
     <string name="login_resume_session_expired_subtitle">It wasn\'t anything you did. Sign in with MitID to continue.</string>
     <string name="login_resume_cta">Sign in again, %1$s</string>
     <string name="login_choose_other_school">Choose another school</string>
-    <string name="settings_sync_subjects">Sync subject colors (Supabase)</string>
+    <string name="settings_sync_subjects">Fetch subject colors again</string>
 
     <string name="placeholder_coming_soon">Coming soon. Under construction.</string>
     <string name="loading">Loading…</string>
@@ -370,7 +370,7 @@
     <string name="settings_use_subject_colors">Subject colors</string>
     <string name="settings_use_subject_colors_hint">Show unique colors for each subject. When off, blue for normal, green for changed, and red for cancelled lessons</string>
     <string name="settings_subject_colors">Subjects</string>
-    <string name="settings_subject_colors_hint">Tap a subject to change its name and color. Synced via Supabase.</string>
+    <string name="settings_subject_colors_hint">Tap a subject to change its name and color.</string>
     <string name="settings_subject_color">Color</string>
     <string name="settings_subject_color_option">Color %1$d</string>
     <string name="settings_subject_customized">Customized</string>
@@ -475,7 +475,7 @@
     <string name="login_demo_badge">Demo</string>
     <string name="student_fallback">Student</string>
     <string name="term_selected">Selected</string>
-    <string name="settings_sync_subjects_hint">Fetches remote subject colors when Supabase is configured</string>
+    <string name="settings_sync_subjects_hint">Fetches your saved subject colors</string>
     <string name="message_sent">Message sent</string>
     <string name="plan_fallback_title">Study plan</string>
     <string name="plan_empty">No study plans found</string>
@@ -810,6 +810,12 @@
     <string name="notif_permission_card_enable">Turn on</string>
     <string name="notif_permission_card_not_now">Not now</string>
     <string name="notif_permission_settings_hint">Turn on notifications for BetterLectio here</string>
+    <string name="settings_notif_off_title">Notifications are turned off on your phone</string>
+    <string name="settings_notif_off_body">Turn them on to hear about cancelled lessons, new messages and assignments.</string>
+    <string name="settings_notif_off_enable">Turn on</string>
+    <string name="settings_notif_channel_blocked">Turned off in your phone\'s settings</string>
+    <string name="settings_notif_open_settings">Open your phone\'s settings</string>
+    <string name="settings_notif_open_settings_failed">Couldn\'t open your phone\'s settings</string>
     <string name="whats_new_title">New in BetterLectio</string>
     <string name="whats_new_version">Version %1$s</string>
     <string name="whats_new_version_dated">Version %1$s · %2$s</string>

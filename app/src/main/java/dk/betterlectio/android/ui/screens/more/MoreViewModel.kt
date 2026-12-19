@@ -8,6 +8,9 @@ import com.posthog.PostHog
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dk.betterlectio.android.R
+import dk.betterlectio.android.BuildConfig
+import dk.betterlectio.android.feature.notifications.NotificationAccess
+import dk.betterlectio.android.feature.notifications.NotificationPermissionPromptStore
 import dk.betterlectio.android.core.analytics.AppAnalytics
 import dk.betterlectio.android.core.cache.SimpleCache
 import dk.betterlectio.android.core.i18n.UiText
@@ -186,6 +189,7 @@ class MoreViewModel @Inject constructor(
     private val feedbackOpenRequests: FeedbackOpenRequests,
     private val liveLessonNotifier: LiveLessonNotifier,
     private val liveLessonScheduler: LiveLessonScheduler,
+    private val notificationPromptStore: NotificationPermissionPromptStore,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -1062,6 +1066,34 @@ class MoreViewModel @Inject constructor(
         }
     }
     fun setDisableSignature(v: Boolean) = settings.setDisableSignature(v)
+
+    /** "Nej" answers from Android's notification dialog so far (see [NotificationAccess.decide]). */
+    fun notificationSystemDenials(): Int = notificationPromptStore.systemDenials()
+
+    /** Settings → "Slå til": what happened next (dialog, or the phone's settings). */
+    fun onNotificationAccessAction(action: String) {
+        captureNotificationAccess(action)
+    }
+
+    /** Answer from the system dialog opened from Settings; a "no" also snoozes the launch card. */
+    fun onNotificationPermissionResult(granted: Boolean, sentToSettings: Boolean) {
+        if (!granted) {
+            notificationPromptStore.recordDecline()
+            notificationPromptStore.recordSystemDenial()
+        }
+        captureNotificationAccess(if (granted) "granted" else if (sentToSettings) "settings" else "denied")
+    }
+
+    private fun captureNotificationAccess(action: String) {
+        val student = session.currentStudent ?: return
+        if (BuildConfig.ADMIN_BUILD || student.isDemo) return
+        runCatching {
+            PostHog.capture(
+                event = "notification_permission_card",
+                properties = mapOf("action" to action, "source" to "settings", "platform" to "android"),
+            )
+        }
+    }
 
     fun dismissExtensionInvite() = settings.dismissExtensionInvite()
 

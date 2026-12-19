@@ -22,7 +22,7 @@
     <string name="login_resume_session_expired_subtitle">Det var ikke noget, du gjorde. Log ind med MitID for at fortsætte.</string>
     <string name="login_resume_cta">Log ind igen, %1$s</string>
     <string name="login_choose_other_school">Vælg anden skole</string>
-    <string name="settings_sync_subjects">Synkroniser fagfarver (Supabase)</string>
+    <string name="settings_sync_subjects">Hent fagfarver igen</string>
     <string name="placeholder_coming_soon">Kommer snart. Under opbygning.</string>
     <string name="loading">Indlæser…</string>
     <string name="error_generic">Noget gik galt</string>
@@ -368,7 +368,7 @@
     <string name="settings_use_subject_colors">Fagfarver</string>
     <string name="settings_use_subject_colors_hint">Vis unikke farver for hvert fag. Når slået fra vises blå for normale, grøn for ændrede og rød for aflyste lektioner</string>
     <string name="settings_subject_colors">Fag</string>
-    <string name="settings_subject_colors_hint">Tryk på et fag for at ændre dets navn og farve. Synkroniseres via Supabase.</string>
+    <string name="settings_subject_colors_hint">Tryk på et fag for at ændre navn og farve.</string>
     <string name="settings_subject_rename">Visningsnavn</string>
     <string name="settings_subject_rename_save">Gem</string>
     <string name="settings_subject_color">Farve</string>
@@ -473,7 +473,7 @@
     <string name="login_demo_badge">Demo</string>
     <string name="student_fallback">Elev</string>
     <string name="term_selected">Valgt</string>
-    <string name="settings_sync_subjects_hint">Henter remote fagfarver når Supabase er konfigureret</string>
+    <string name="settings_sync_subjects_hint">Henter dine gemte fagfarver</string>
     <string name="message_sent">Besked sendt</string>
     <string name="plan_fallback_title">Studieplan</string>
     <string name="plan_empty">Ingen studieplaner fundet</string>
@@ -808,6 +808,12 @@
     <string name="notif_permission_card_enable">Slå til</string>
     <string name="notif_permission_card_not_now">Ikke nu</string>
     <string name="notif_permission_settings_hint">Slå notifikationer til for BetterLectio her</string>
+    <string name="settings_notif_off_title">Notifikationer er slået fra på telefonen</string>
+    <string name="settings_notif_off_body">Slå dem til for at få besked om aflyste timer, nye beskeder og afleveringer.</string>
+    <string name="settings_notif_off_enable">Slå til</string>
+    <string name="settings_notif_channel_blocked">Slået fra i telefonens indstillinger</string>
+    <string name="settings_notif_open_settings">Åbn telefonens indstillinger</string>
+    <string name="settings_notif_open_settings_failed">Kunne ikke åbne telefonens indstillinger</string>
     <string name="whats_new_title">Nyt i BetterLectio</string>
     <string name="whats_new_version">Version %1$s</string>
     <string name="whats_new_version_dated">Version %1$s · %2$s</string>

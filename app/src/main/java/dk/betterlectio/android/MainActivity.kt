@@ -7,8 +7,6 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -42,6 +40,7 @@ import dk.betterlectio.android.core.analytics.AppAnalytics
 import dk.betterlectio.android.core.lectio.session.AuthState
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.feature.live.LiveLessonNotifier
+import dk.betterlectio.android.feature.notifications.NotificationAccess
 import dk.betterlectio.android.feature.notifications.NotificationPermissionPromptPolicy
 import dk.betterlectio.android.feature.live.LiveLessonScheduler
 import dk.betterlectio.android.feature.notifications.NotificationDeepLink
@@ -84,7 +83,7 @@ class MainActivity : AppCompatActivity() {
                 shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS),
             answeredAfterMs = SystemClock.elapsedRealtime() - permissionRequestedAt,
         )
-        if (withoutDialog) openAppNotificationSettings()
+        if (withoutDialog) NotificationAccess.openAppNotificationSettings(this)
         launchPrompts.onPermissionResult(granted, sentToSettings = withoutDialog)
     }
 
@@ -281,15 +280,6 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         permissionRequestedAt = SystemClock.elapsedRealtime()
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
-
-    private fun openAppNotificationSettings() {
-        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-        runCatching { startActivity(intent) }
-            .onSuccess {
-                Toast.makeText(this, R.string.notif_permission_settings_hint, Toast.LENGTH_LONG).show()
-            }
     }
 
     private fun offerScheduleDate(intent: Intent) {

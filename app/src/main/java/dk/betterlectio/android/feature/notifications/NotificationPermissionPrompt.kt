@@ -75,11 +75,19 @@ class NotificationPermissionPromptStore @Inject constructor(
         }
     }
 
+    /** Times the system dialog (or Android, without showing it) answered "no". */
+    fun systemDenials(): Int = prefs.getInt(KEY_SYSTEM_DENIALS, 0)
+
+    fun recordSystemDenial() {
+        prefs.edit { putInt(KEY_SYSTEM_DENIALS, systemDenials() + 1) }
+    }
+
     private companion object {
         const val PREFS = "bl_notif_permission_prompt"
         const val KEY_LAUNCHES = "authenticated_launches"
         const val KEY_SNOOZED_UNTIL = "snoozed_until_ms"
         const val KEY_DECLINES = "declines"
+        const val KEY_SYSTEM_DENIALS = "system_denials"
 
         /** Process-wide: an activity recreate is not another launch. */
         val launchRecordedThisProcess = AtomicBoolean(false)

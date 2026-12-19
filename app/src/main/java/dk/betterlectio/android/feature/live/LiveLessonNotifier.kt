@@ -254,7 +254,8 @@ class LiveLessonNotifier @Inject constructor(
     }
 
     companion object {
-        private const val CHANNEL = "live_lesson"
+        /** Read by the settings screen to spot a channel switched off on the phone. */
+        const val CHANNEL = "live_lesson"
         /** Value of `Notification.EXTRA_REQUEST_PROMOTED_ONGOING` (API 36.1). */
         private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
     }

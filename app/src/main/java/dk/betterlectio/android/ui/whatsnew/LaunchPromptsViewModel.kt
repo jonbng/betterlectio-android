@@ -151,7 +151,10 @@ class LaunchPromptsViewModel @Inject constructor(
 
     /** The system prompt answered (or Android answered without showing it). */
     fun onPermissionResult(granted: Boolean, sentToSettings: Boolean) {
-        if (!granted) permissionStore.recordDecline()
+        if (!granted) {
+            permissionStore.recordDecline()
+            permissionStore.recordSystemDenial()
+        }
         capture(
             "notification_permission_card",
             mapOf("action" to if (granted) "granted" else if (sentToSettings) "settings" else "denied"),
