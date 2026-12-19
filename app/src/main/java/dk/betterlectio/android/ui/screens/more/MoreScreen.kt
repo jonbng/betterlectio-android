@@ -57,6 +57,11 @@ fun MoreScreen(
     classToOpen: DirectoryEntity? = null,
     onClassOpened: () -> Unit = {},
     onComposeToPerson: ((MessageRecipient) -> Unit)? = null,
+    /**
+     * Asked before popping to the menu for [scrollToTopToken]: false for a token already
+     * handled or while another tab's request is pending (see [MoreRequests.shouldReset]).
+     */
+    shouldResetToRoot: (token: Int) -> Boolean = { true },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val calendarStyle by viewModel.calendarStyle.collectAsStateWithLifecycle()
@@ -122,7 +127,7 @@ fun MoreScreen(
     // Reselecting the More tab (or switching back to it after a sub-page visit)
     // always returns to the top-level menu and scrolls it into view.
     LaunchedEffect(scrollToTopToken) {
-        if (scrollToTopToken > 0 && classToOpen == null) {
+        if (scrollToTopToken > 0 && classToOpen == null && shouldResetToRoot(scrollToTopToken)) {
             viewModel.popToRoot()
             listState.animateScrollToItem(0)
         }
@@ -282,6 +287,8 @@ fun MoreScreen(
             )
             MoreDestination.SUBJECT_COLORS -> SubjectColorsContent(viewModel, listState, padding)
             MoreDestination.NOTIF_HISTORY -> NotificationHistoryContent(viewModel, listState, padding)
+            // Reserved for Dokumenter; nothing navigates here yet.
+            MoreDestination.DOCUMENTS -> Unit
             MoreDestination.REFERRAL -> ReferralScreenContent(
                 padding = padding,
                 listState = listState,

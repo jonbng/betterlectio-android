@@ -66,6 +66,7 @@ import dk.betterlectio.android.ui.screens.assignments.AssignmentsScreen
 import dk.betterlectio.android.ui.screens.homework.HomeworkScreen
 import dk.betterlectio.android.ui.screens.messages.MessagesScreen
 import dk.betterlectio.android.ui.screens.more.MoreScreen
+import dk.betterlectio.android.ui.screens.more.MoreRequests
 import dk.betterlectio.android.ui.screens.more.MoreViewModel
 import dk.betterlectio.android.ui.screens.more.PersonProfileRoute
 import dk.betterlectio.android.ui.screens.more.PersonRoute
@@ -154,12 +155,20 @@ private fun AuthenticatedShell(
     // Remote kill switch: fetch on foreground + 10 min TTL. Fail-open: no RPC = no rules.
     RemoteConfigRefresher()
 
-    // 'Brug for dig' rows on Skema → the tab that handles them (the screen's view model
-    // picks up the exact item from PendingOverviewTarget).
+    // One-shot requests into Mere from other tabs (Skema's 'Mangler årsag' → Fravær). Mere's
+    // host takes each once; tapping the Mere tab never undoes one that is still pending.
+    val moreRequests = remember { MoreRequests() }
+
+    // 'Brug for dig' rows on Skema → the tab that handles them. Opgaver/Lektier pick up the
+    // exact item from PendingOverviewTarget; Fravær goes through [moreRequests].
     LaunchedEffect(pendingOverviewTarget) {
         pendingOverviewTarget.tabRequests.collect { target ->
             val destination = when (target) {
-                NeedsYouRanking.Target.Absence -> AppDestination.More
+                NeedsYouRanking.Target.Absence -> {
+                    pendingOverviewTarget.consumeIf { t -> t as? NeedsYouRanking.Target.Absence }
+                    moreRequests.openAbsence()
+                    AppDestination.More
+                }
                 is NeedsYouRanking.Target.Assignment -> AppDestination.Assignments
                 is NeedsYouRanking.Target.Homework -> AppDestination.Homework
             }
@@ -369,18 +378,30 @@ private fun AuthenticatedShell(
                 // Same instance MoreScreen would get (scoped to this back stack entry).
                 val moreViewModel: MoreViewModel = hiltViewModel()
                 val moreState by moreViewModel.state.collectAsStateWithLifecycle()
+                // Outside the gate, so a request lands even while the current sub-page is
+                // switched off remotely (the gate then judges the page it opened).
+                val moreRequest = moreRequests.pending
+                LaunchedEffect(moreRequest) {
+                    val request = moreRequest ?: return@LaunchedEffect
+                    if (moreRequests.consume(request, moreScroll)) moreViewModel.open(request)
+                }
                 RemotePageGate(
                     pageKey = RemotePageKeys.forMoreDestination(moreState.destination.name),
                     onBack = moreViewModel::back,
                     resetToken = moreScroll,
                     forceReset = classRequest != null,
-                    onReset = moreViewModel::popToRoot,
+                    onReset = {
+                        if (classRequest != null || moreRequests.shouldReset(moreScroll)) {
+                            moreViewModel.popToRoot()
+                        }
+                    },
                 ) {
                     MoreScreen(
                         viewModel = moreViewModel,
                         scrollToTopToken = moreScroll,
                         classToOpen = classRequest,
                         onClassOpened = { classRequest = null },
+                        shouldResetToRoot = moreRequests::shouldReset,
                         onComposeToPerson = {
                             // PendingComposeRecipient is already offered by MoreViewModel;
                             // switch tab so MessagesViewModel can open compose.
