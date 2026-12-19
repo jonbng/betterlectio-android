@@ -143,6 +143,28 @@ class AbsenceCauseFormParserTest {
     }
 
     @Test
+    fun `save check - Lectio's error page or an unknown page is unclear, never saved`() {
+        assertEquals(
+            AbsenceCauseSaveCheck.Unclear,
+            AbsenceCauseFormParser.checkSaveResponse(
+                html = "<html><body>Der opstod en ukendt fejl</body></html>",
+                finalPath = "/lectio/999/fejlhandled.aspx",
+                sentValue = "14",
+                sentNote = "",
+            ),
+        )
+        assertEquals(
+            AbsenceCauseSaveCheck.Unclear,
+            AbsenceCauseFormParser.checkSaveResponse(
+                html = "<html><body>Forside</body></html>",
+                finalPath = "/lectio/999/forside.aspx",
+                sentValue = "14",
+                sentNote = "",
+            ),
+        )
+    }
+
+    @Test
     fun `save check - validation text wins`() {
         val html = """<form><span class="field-validation-error">Vælg en årsag</span>
             <select name="s${'$'}m${'$'}Content${'$'}Content${'$'}StudentReasonDD${'$'}dd"><option value="1">Sygdom</option></select></form>"""

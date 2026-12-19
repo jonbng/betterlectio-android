@@ -41,6 +41,12 @@ sealed interface AbsenceCauseSaveCheck {
 
     /** Lectio answered with its login page: the session ran out and nothing was saved. */
     data object LoggedOut : AbsenceCauseSaveCheck
+
+    /**
+     * Lectio answered with a page we can't read as either outcome (its error page, or
+     * somewhere unexpected). The save may or may not have landed: re-read before retrying.
+     */
+    data object Unclear : AbsenceCauseSaveCheck
 }
 
 object AbsenceCauseFormParser {
@@ -128,7 +134,7 @@ object AbsenceCauseFormParser {
     /**
      * Judge Lectio's answer to a save. A successful save leaves the edit page (Lectio
      * redirects to the reasons list). If the form comes back, the save only counts when
-     * the form now shows exactly what we sent.
+     * the form now shows exactly what we sent. Anything else is [AbsenceCauseSaveCheck.Unclear].
      */
     fun checkSaveResponse(
         html: String,
@@ -138,11 +144,16 @@ object AbsenceCauseFormParser {
     ): AbsenceCauseSaveCheck {
         // Logged out mid-save: Lectio shows its login page and nothing was stored.
         if (LectioHtml.isLoginPageUrl(finalPath)) return AbsenceCauseSaveCheck.LoggedOut
+        val lowerPath = finalPath.lowercase()
+        // Lectio's error page: the request blew up somewhere, we can't tell where.
+        if (lowerPath.contains("fejlhandled.aspx")) return AbsenceCauseSaveCheck.Unclear
         val doc = Jsoup.parse(html)
         validationMessage(doc)?.let { return AbsenceCauseSaveCheck.Rejected(it) }
-        val stillOnForm = finalPath.lowercase().contains("fravaer_aarsag.aspx")
+        // The normal success path: Lectio redirects back to the reasons list (prevurl).
+        if (lowerPath.contains("fravaerelev_fravaersaarsager.aspx")) return AbsenceCauseSaveCheck.Saved
+        val stillOnForm = lowerPath.contains("fravaer_aarsag.aspx")
         val form = parse(doc)
-        if (!stillOnForm || form == null) return AbsenceCauseSaveCheck.Saved
+        if (!stillOnForm || form == null) return AbsenceCauseSaveCheck.Unclear
         return if (form.selectedValue == sentValue && form.note.trim() == sentNote.trim()) {
             AbsenceCauseSaveCheck.Saved
         } else {
