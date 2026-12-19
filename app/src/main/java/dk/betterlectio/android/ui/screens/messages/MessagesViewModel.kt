@@ -15,7 +15,16 @@ import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
 import dk.betterlectio.android.core.cache.CacheFreshness
 import dk.betterlectio.android.feature.messages.ComposeAttachment
+import dk.betterlectio.android.feature.messages.ComposeDraft
 import dk.betterlectio.android.feature.messages.ComposeMessageDraft
+import dk.betterlectio.android.feature.messages.MessageDraftStore
+import dk.betterlectio.android.feature.messages.MessageOutbox
+import dk.betterlectio.android.feature.messages.MessageSendFlow
+import dk.betterlectio.android.feature.messages.MessageWriteVerifier
+import dk.betterlectio.android.feature.messages.OutboxKind
+import dk.betterlectio.android.feature.messages.OutboxRecord
+import dk.betterlectio.android.feature.messages.OutboxStatus
+import dk.betterlectio.android.feature.messages.SendOutcome
 import dk.betterlectio.android.feature.messages.MessageFolder
 import dk.betterlectio.android.feature.messages.MessageEditDraft
 import dk.betterlectio.android.feature.messages.MessageRecipient
@@ -27,12 +36,11 @@ import dk.betterlectio.android.feature.messages.MessageRepository
 import dk.betterlectio.android.feature.messages.MessageThread
 import dk.betterlectio.android.feature.messages.MessageThreadDetail
 import dk.betterlectio.android.feature.messages.PendingComposeRecipient
-import dk.betterlectio.android.feature.messages.ThreadEntry
-import dk.betterlectio.android.feature.messages.WriteVerification
 import dk.betterlectio.android.feature.review.ReviewPromptCoordinator
 import dk.betterlectio.android.feature.review.ReviewTrigger
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -70,45 +78,73 @@ data class MessagesUiState(
     val repliesNotAllowed: Boolean = false,
     val composeAttachments: List<ComposeAttachment> = emptyList(),
     val isSending: Boolean = false,
+    /** Error / status line under the compose form. */
     val composeMessage: UiText? = null,
     /** Bumped when compose should be shown (e.g. directory preselect handoff). */
     val composeNavToken: Int = 0,
-    /**
-     * Set when a reply may have been sent (timeout / unconfirmed). The next send tap first
-     * re-reads the thread instead of blindly re-sending.
-     */
-    val replyPendingCheck: PendingReplyCheck? = null,
-    /** Same for a new message: the next send tap first re-reads "Sendte beskeder". */
-    val composePendingCheck: PendingComposeCheck? = null,
+    /** Opening a thread failed (kept apart from the list error so retry re-opens the thread). */
+    val detailError: AppError? = null,
+    /** The thread being opened or shown; "Prøv igen" re-opens exactly this one. */
+    val openingThread: MessageThread? = null,
+    /** Threads whose delete is waiting for Lectio's answer. */
+    val deletingThreadIds: Set<String> = emptySet(),
+    /** One-shot snackbar (deleted, delete failed, draft saved, sent). */
+    val notice: MessagesNotice? = null,
+    /** Outbox verdict for the reply in the box ("allerede sendt" / "ikke sikre"). */
+    val replyNotice: SendNotice? = null,
+    /** Same for the new message. */
+    val composeNotice: SendNotice? = null,
+    /** "Tjek igen" is reading Lectio. */
+    val isChecking: Boolean = false,
+    /** Compose was pre-filled from a saved draft. */
+    val composeDraftRestored: Boolean = false,
+    /** Back was pressed in compose with unsaved changes: "Gem som kladde?". */
+    val showLeaveComposeDialog: Boolean = false,
+    /** Normalized ids of threads with a half-written reply ("Kladde" in the list). */
+    val replyDraftThreadIds: Set<String> = emptySet(),
 )
 
-data class PendingReplyCheck(
-    val threadId: String,
-    val text: String,
-    val entriesBefore: List<ThreadEntry>,
-    /** True after one verification attempt that still couldn't reach Lectio. */
-    val rechecked: Boolean = false,
-)
+/** What the outbox knows about the content in a send box. */
+enum class SendNotice {
+    /** Lectio already has it: sending again would duplicate it. */
+    ALREADY_SENT,
 
-data class PendingComposeCheck(
-    val subject: String,
-    val sendStartedAt: LocalDateTime,
-    val rechecked: Boolean = false,
-)
+    /** It may or may not have reached Lectio. */
+    UNSURE,
+}
 
 @HiltViewModel
 class MessagesViewModel @Inject constructor(
     private val repository: MessageRepository,
     private val pendingCompose: PendingComposeRecipient,
     private val reviewPromptCoordinator: ReviewPromptCoordinator,
+    private val drafts: MessageDraftStore,
+    private val outbox: MessageOutbox,
 ) : ViewModel() {
     private val _state = MutableStateFlow(MessagesUiState())
     val state: StateFlow<MessagesUiState> = _state.asStateFlow()
     val unreadCount = repository.unreadCount
     private var refreshJob: Job? = null
+    private var replyDraftJob: Job? = null
+    private var composeDraftJob: Job? = null
+    private var noticeSeq = 0L
+    private val sendFlow = MessageSendFlow(outbox)
+    private val deletion = ThreadDeletion(
+        state = _state,
+        delete = repository::deleteThread,
+        stillListed = repository::isThreadStillListed,
+        nextNoticeId = ::nextNoticeId,
+    )
+
+    /** What compose held when it opened (saved draft or the preselected recipients). */
+    private var composeBaseline: ComposeDraft = ComposeDraft()
+
+    /** Recipients compose started with, for "Kassér kladde". */
+    private var composeFreshRecipients: List<MessageRecipient> = emptyList()
 
     init {
         refreshIfStale()
+        refreshReplyDraftMarkers()
         viewModelScope.launch {
             pendingCompose.pending.collect { offered ->
                 if (offered == null) return@collect
@@ -159,6 +195,7 @@ class MessagesViewModel @Inject constructor(
                     _state.update {
                     it.copy(loading = false, threads = res.data)
                     }
+                    refreshReplyDraftMarkers()
                 }
                 is AppResult.Failure -> {
                     analyticsStartedAt?.let {
@@ -194,6 +231,7 @@ class MessagesViewModel @Inject constructor(
             event = "message_thread_opened",
             properties = mapOf("is_unread" to thread.unread),
         )
+        _state.update { it.copy(openingThread = thread, detailError = null) }
         viewModelScope.launch {
             // iOS selectThread + markAsRead: optimistic local read, then server READMESSAGE_
             // and unread badge refresh. Opening alone used to leave list/badge stuck on unread.
@@ -214,39 +252,94 @@ class MessagesViewModel @Inject constructor(
 
             val opened = thread.copy(unread = false)
             when (val res = repository.loadThread(opened, forceNetwork = wasUnread)) {
-                is AppResult.Success -> _state.update {
-                    it.copy(
-                        loading = false,
-                        detail = res.data.copy(thread = res.data.thread.copy(unread = false)),
-                        replyText = "",
-                        replyAttachments = emptyList(),
-                        replyError = null,
-                        replyPendingCheck = it.replyPendingCheck
-                            ?.takeIf { p -> p.threadId == opened.id },
-                    )
+                is AppResult.Success -> {
+                    val detail = res.data.copy(thread = res.data.thread.copy(unread = false))
+                    val threadKey = threadKey(opened)
+                    // A reply whose outcome was unknown (maybe from before an app restart):
+                    // if the freshly loaded thread shows it, it was sent.
+                    outbox.unresolvedReply(threadKey)?.let { record ->
+                        if (MessageWriteVerifier.replyLanded(
+                                record.entryCountBefore,
+                                record.matchesBefore,
+                                detail.entries,
+                                record.body,
+                            )
+                        ) {
+                            outbox.markSent(record.key)
+                            if (drafts.loadReply(threadKey)?.trim() == record.body) {
+                                drafts.clearReply(threadKey)
+                            }
+                        }
+                    }
+                    _state.update {
+                        val sameThread = it.detail?.thread?.id == opened.id
+                        val text = if (sameThread && it.replyText.isNotBlank()) {
+                            it.replyText
+                        } else {
+                            drafts.loadReply(threadKey).orEmpty()
+                        }
+                        it.copy(
+                            loading = false,
+                            detail = detail,
+                            detailError = null,
+                            replyText = text,
+                            replyAttachments = if (sameThread) it.replyAttachments else emptyList(),
+                            replyError = if (sameThread) it.replyError else null,
+                            replyNotice = if (sameThread && it.replyNotice != null) {
+                                it.replyNotice
+                            } else {
+                                replyNoticeFor(threadKey, text)
+                            },
+                        )
+                    }
                 }
                 is AppResult.Failure -> _state.update {
-                    it.copy(loading = false, error = res.error)
+                    it.copy(loading = false, detailError = res.error)
                 }
             }
             repository.refreshUnreadBadge()
         }
     }
 
+    /** "Prøv igen" on a thread that failed to open: open the same thread again. */
+    fun retryOpenThread() {
+        val thread = _state.value.openingThread ?: return
+        openThread(thread)
+    }
+
     fun closeDetail() {
+        flushReplyDraft()
         _state.update {
             it.copy(
                 detail = null,
+                detailError = null,
+                openingThread = null,
                 replyText = "",
                 replyAttachments = emptyList(),
                 replyError = null,
-                replyPendingCheck = null,
+                replyNotice = null,
             )
         }
+        refreshReplyDraftMarkers()
     }
 
     fun onReplyChange(t: String) {
-        _state.update { it.copy(replyText = t, replyError = null) }
+        val detail = _state.value.detail
+        _state.update {
+            it.copy(
+                replyText = t,
+                replyError = null,
+                // The verdict was about the text that was in the box.
+                replyNotice = it.replyNotice.takeIf { _ -> t.trim() == it.replyText.trim() },
+            )
+        }
+        if (detail == null) return
+        val key = threadKey(detail.thread)
+        replyDraftJob?.cancel()
+        replyDraftJob = viewModelScope.launch {
+            delay(DRAFT_SAVE_DEBOUNCE_MS)
+            drafts.saveReply(key, t)
+        }
     }
 
     fun addReplyAttachments(uris: List<Uri>) {
@@ -268,95 +361,137 @@ class MessagesViewModel @Inject constructor(
         }
     }
 
-    fun sendReply() {
-        val detail = _state.value.detail ?: return
-        val text = _state.value.replyText.trim()
-        if (text.isEmpty() || _state.value.isSending) return
-        val attachments = _state.value.replyAttachments
+    /**
+     * Send the reply in the box. Every call is one tap: an earlier unresolved send of the same
+     * text is checked in Lectio first (unless [force], "Send alligevel"), and nothing is ever
+     * re-sent automatically.
+     */
+    fun sendReply(force: Boolean = false) {
+        val current = _state.value
+        val detail = current.detail ?: return
+        val text = current.replyText.trim()
+        if (text.isEmpty() || current.isSending || current.isChecking) return
+        val attachments = current.replyAttachments
         val sigIds = buildList {
             detail.thread.senderEntityId?.let { add(it) }
             detail.receiverEntityIds.forEach { add(it) }
             detail.entries.mapNotNullTo(this) { it.senderEntityId }
         }.distinct()
-        val pending = _state.value.replyPendingCheck?.takeIf { it.threadId == detail.thread.id }
+        val threadKey = threadKey(detail.thread)
+        val key = outbox.replyKey(threadKey, text) ?: return
+        val record = OutboxRecord(
+            key = key,
+            kind = OutboxKind.REPLY,
+            status = OutboxStatus.SENDING,
+            subject = detail.thread.topic,
+            body = text,
+            threadId = threadKey,
+            entryCountBefore = detail.entries.size,
+            matchesBefore = MessageWriteVerifier.countMatches(detail.entries, text),
+        )
+        flushReplyDraft()
         viewModelScope.launch {
-            _state.update { it.copy(isSending = true, replyError = null) }
-
-            // A previous attempt may have landed: look before re-sending.
-            if (pending != null) {
-                when (repository.verifyReplyLanded(detail.thread, pending.text, pending.entriesBefore)) {
-                    WriteVerification.LANDED -> {
-                        onReplySent(detail, attachments, pending.text)
-                        return@launch
-                    }
-                    WriteVerification.NOT_LANDED -> Unit // safe: send below
-                    WriteVerification.UNKNOWN -> if (!pending.rechecked) {
-                        _state.update {
-                            it.copy(
-                                isSending = false,
-                                replyError = UiText.Res(R.string.message_reply_maybe_sent),
-                                replyPendingCheck = pending.copy(rechecked = true),
+            _state.update { it.copy(isSending = true, replyError = null, replyNotice = null) }
+            val outcome = sendFlow.run(
+                record = record,
+                force = force,
+                send = {
+                    try {
+                        withTimeout(SEND_TIMEOUT_MS) {
+                            repository.reply(
+                                thread = detail.thread,
+                                body = text,
+                                attachments = attachments,
+                                recipientIdsForSignature = sigIds,
                             )
                         }
-                        return@launch
-                    } // else: user insisted twice; send below
-                }
-                _state.update { it.copy(replyPendingCheck = null) }
-            }
-
-            val res = try {
-                withTimeout(SEND_TIMEOUT_MS) {
-                    repository.reply(
-                        thread = detail.thread,
-                        body = text,
-                        attachments = attachments,
-                        recipientIdsForSignature = sigIds,
-                    )
-                }
-            } catch (_: TimeoutCancellationException) {
-                // The POST may still be in flight / have landed.
-                AppResult.Failure(AppError.WriteOutcomeUnknown("client_timeout"))
-            }
-            when (res) {
-                is AppResult.Success -> onReplySent(detail, attachments, text)
-                is AppResult.Failure -> {
-                    if (res.error is AppError.WriteOutcomeUnknown) {
-                        // "May have been sent": refresh the thread and look for it first.
-                        when (repository.verifyReplyLanded(detail.thread, text, detail.entries)) {
-                            WriteVerification.LANDED -> {
-                                onReplySent(detail, attachments, text)
-                                return@launch
-                            }
-                            WriteVerification.NOT_LANDED -> _state.update {
-                                it.copy(
-                                    isSending = false,
-                                    replyError = UiText.Res(R.string.message_reply_not_sent),
-                                )
-                            }
-                            WriteVerification.UNKNOWN -> _state.update {
-                                it.copy(
-                                    isSending = false,
-                                    replyError = UiText.Res(R.string.message_reply_maybe_sent),
-                                    replyPendingCheck = PendingReplyCheck(
-                                        threadId = detail.thread.id,
-                                        text = text,
-                                        entriesBefore = detail.entries,
-                                    ),
-                                )
-                            }
-                        }
-                        reviewPromptCoordinator.reportRecentError()
-                        return@launch
+                    } catch (_: TimeoutCancellationException) {
+                        // The POST may still be in flight / have landed.
+                        AppResult.Failure(AppError.WriteOutcomeUnknown("client_timeout"))
                     }
+                },
+                verify = { r -> verifyReply(detail.thread, r) },
+            )
+            when (outcome) {
+                SendOutcome.Sent -> onReplySent(detail, attachments, text)
+                SendOutcome.AlreadySent -> {
+                    _state.update { it.copy(isSending = false, replyNotice = SendNotice.ALREADY_SENT) }
+                    // The check re-read the thread: show it.
+                    openThread(detail.thread)
+                }
+                SendOutcome.Unsure -> {
+                    reviewPromptCoordinator.reportRecentError()
+                    _state.update { it.copy(isSending = false, replyNotice = SendNotice.UNSURE) }
+                }
+                is SendOutcome.NotSent -> {
                     reviewPromptCoordinator.reportRecentError()
                     _state.update {
                         it.copy(
                             isSending = false,
-                            replyError = res.error.toUiText(),
+                            replyError = if (outcome.error is AppError.WriteOutcomeUnknown) {
+                                UiText.Res(R.string.message_reply_not_sent)
+                            } else {
+                                outcome.error.toUiText()
+                            },
                         )
                     }
                 }
+                SendOutcome.Busy -> _state.update { it.copy(isSending = false) }
             }
+        }
+    }
+
+    /** "Tjek igen": look in the thread for the reply in the box, without sending anything. */
+    fun recheckReply() {
+        val current = _state.value
+        val detail = current.detail ?: return
+        val text = current.replyText.trim()
+        if (text.isEmpty() || current.isSending || current.isChecking) return
+        val key = outbox.replyKey(threadKey(detail.thread), text) ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isChecking = true, replyError = null) }
+            val outcome = sendFlow.recheck(key) { r -> verifyReply(detail.thread, r) }
+            _state.update {
+                when (outcome) {
+                    null -> it.copy(
+                        isChecking = false,
+                        replyNotice = null,
+                        replyError = UiText.Res(R.string.message_reply_not_there),
+                    )
+                    SendOutcome.AlreadySent -> it.copy(isChecking = false, replyNotice = SendNotice.ALREADY_SENT)
+                    else -> it.copy(isChecking = false, replyNotice = SendNotice.UNSURE)
+                }
+            }
+            if (outcome == SendOutcome.AlreadySent) openThread(detail.thread)
+        }
+    }
+
+    /** Clear the reply box (after "allerede sendt"). */
+    fun discardReply() {
+        val detail = _state.value.detail ?: return
+        replyDraftJob?.cancel()
+        drafts.clearReply(threadKey(detail.thread))
+        _state.update {
+            it.copy(replyText = "", replyAttachments = emptyList(), replyError = null, replyNotice = null)
+        }
+    }
+
+    private suspend fun verifyReply(thread: MessageThread, record: OutboxRecord) =
+        repository.verifyReplyLanded(
+            thread = thread,
+            body = record.body,
+            entryCountBefore = record.entryCountBefore,
+            matchesBefore = record.matchesBefore,
+        )
+
+    private fun replyNoticeFor(threadKey: String, text: String): SendNotice? {
+        val body = text.trim()
+        if (body.isEmpty()) return null
+        val key = outbox.replyKey(threadKey, body) ?: return null
+        return when (outbox.find(key)?.status) {
+            OutboxStatus.UNKNOWN, OutboxStatus.SENDING -> SendNotice.UNSURE
+            OutboxStatus.SENT -> SendNotice.ALREADY_SENT
+            null -> null
         }
     }
 
@@ -372,17 +507,53 @@ class MessagesViewModel @Inject constructor(
                 "has_formatting" to text.contains('['),
             ),
         )
+        replyDraftJob?.cancel()
+        drafts.clearReply(threadKey(detail.thread))
         _state.update {
             it.copy(
                 replyText = "",
                 replyAttachments = emptyList(),
                 isSending = false,
                 replyError = null,
-                replyPendingCheck = null,
+                replyNotice = null,
             )
         }
         reviewPromptCoordinator.maybePrompt(ReviewTrigger.MessageSent)
         openThread(detail.thread)
+    }
+
+    private fun flushReplyDraft() {
+        replyDraftJob?.cancel()
+        replyDraftJob = null
+        val s = _state.value
+        val detail = s.detail ?: return
+        drafts.saveReply(threadKey(detail.thread), s.replyText)
+    }
+
+    private fun refreshReplyDraftMarkers() {
+        val ids = drafts.threadsWithReplyDrafts()
+        _state.update { if (it.replyDraftThreadIds == ids) it else it.copy(replyDraftThreadIds = ids) }
+    }
+
+    fun consumeNotice(id: Long) {
+        _state.update { if (it.notice?.id == id) it.copy(notice = null) else it }
+    }
+
+    private fun nextNoticeId(): Long = ++noticeSeq
+
+    private fun notify(text: UiText) {
+        _state.update { it.copy(notice = MessagesNotice(nextNoticeId(), text)) }
+    }
+
+    /** Lectio's page for this thread, for "Åbn i Lectio" (null in demo). */
+    fun lectioUrl(thread: MessageThread): String? = repository.lectioWebUrl(thread)
+
+    fun canDelete(thread: MessageThread): Boolean = MessageRepository.canDelete(thread)
+
+    override fun onCleared() {
+        flushReplyDraft()
+        flushComposeDraft()
+        super.onCleared()
     }
 
     fun react(entryId: String, selectedEmoji: MessageReactionEmoji) {
@@ -515,47 +686,136 @@ class MessagesViewModel @Inject constructor(
         )
     }
 
+    /**
+     * Open "Ny besked". A saved draft is restored (plus any [preselected] recipient, e.g. from
+     * the directory), so starting a message never silently throws away an older one.
+     */
     fun openCompose(preselected: List<MessageRecipient> = emptyList()) {
+        composeDraftJob?.cancel()
+        val saved = drafts.loadCompose()
+        val recipients = buildList {
+            saved?.toRecipients()?.let(::addAll)
+            preselected.filterNot { p -> any { it.id == p.id } }.let(::addAll)
+        }
+        val subject = saved?.subject.orEmpty()
+        val body = saved?.body.orEmpty()
+        val repliesNotAllowed = saved?.repliesNotAllowed ?: false
+        composeFreshRecipients = preselected
+        composeBaseline = ComposeDraft.of(subject, body, recipients, repliesNotAllowed)
         _state.update {
             it.copy(
                 showCompose = true,
-                composeSubject = "",
-                composeBody = "",
+                composeSubject = subject,
+                composeBody = body,
                 recipientQuery = "",
-                selectedRecipients = preselected,
+                selectedRecipients = recipients,
                 recipientResults = emptyList(),
-                repliesNotAllowed = false,
+                repliesNotAllowed = repliesNotAllowed,
                 composeAttachments = emptyList(),
                 isSending = false,
+                isChecking = false,
                 composeMessage = null,
-                composePendingCheck = null,
+                composeNotice = saved?.let { d -> composeNoticeFor(d.subject, d.body) },
+                composeDraftRestored = saved != null,
+                showLeaveComposeDialog = false,
                 composeNavToken = it.composeNavToken + 1,
             )
         }
     }
 
-    fun closeCompose() {
+    /**
+     * Back from compose. Nothing typed, or still exactly the restored draft: just leave.
+     * Otherwise ask "Gem som kladde?".
+     */
+    fun requestCloseCompose() {
+        val s = _state.value
+        if (s.isSending || s.isChecking) return
+        val current = currentComposeDraft()
+        when {
+            current.isEmpty -> {
+                composeDraftJob?.cancel()
+                drafts.clearCompose()
+                closeCompose()
+            }
+            current.sameContentAs(composeBaseline) -> {
+                composeDraftJob?.cancel()
+                // Untouched restored draft stays saved; an untouched fresh form leaves nothing.
+                if (!s.composeDraftRestored) drafts.clearCompose()
+                closeCompose()
+            }
+            else -> _state.update { it.copy(showLeaveComposeDialog = true) }
+        }
+    }
+
+    /** "Gem kladde". */
+    fun saveDraftAndCloseCompose() {
+        composeDraftJob?.cancel()
+        drafts.saveCompose(currentComposeDraft())
+        closeCompose()
+        notify(UiText.Res(R.string.message_draft_saved))
+    }
+
+    /** "Kassér" (leave dialog) or "Kassér" after "allerede sendt". */
+    fun discardDraftAndCloseCompose() {
+        composeDraftJob?.cancel()
+        drafts.clearCompose()
+        closeCompose()
+    }
+
+    /** "Fortsæt med at skrive". */
+    fun keepWritingCompose() {
+        _state.update { it.copy(showLeaveComposeDialog = false) }
+    }
+
+    /** "Kassér kladde" on the restored-draft banner: start over with a blank message. */
+    fun discardRestoredDraft() {
         if (_state.value.isSending) return
+        composeDraftJob?.cancel()
+        drafts.clearCompose()
+        composeBaseline = ComposeDraft.of("", "", composeFreshRecipients, false)
+        _state.update {
+            it.copy(
+                composeSubject = "",
+                composeBody = "",
+                selectedRecipients = composeFreshRecipients,
+                repliesNotAllowed = false,
+                composeDraftRestored = false,
+                composeNotice = null,
+                composeMessage = null,
+            )
+        }
+    }
+
+    private fun closeCompose() {
         _state.update {
             it.copy(
                 showCompose = false,
+                showLeaveComposeDialog = false,
                 composeAttachments = emptyList(),
                 repliesNotAllowed = false,
+                composeNotice = null,
+                composeDraftRestored = false,
             )
         }
     }
 
     fun updateCompose(subject: String? = null, body: String? = null) {
         _state.update {
+            val nextSubject = subject ?: it.composeSubject
+            val nextBody = body ?: it.composeBody
+            val changed = nextSubject.trim() != it.composeSubject.trim() || nextBody.trim() != it.composeBody.trim()
             it.copy(
-                composeSubject = subject ?: it.composeSubject,
-                composeBody = body ?: it.composeBody,
+                composeSubject = nextSubject,
+                composeBody = nextBody,
+                composeNotice = if (changed) null else it.composeNotice,
             )
         }
+        scheduleComposeAutosave()
     }
 
     fun setRepliesNotAllowed(v: Boolean) {
         _state.update { it.copy(repliesNotAllowed = v) }
+        scheduleComposeAutosave()
     }
 
     fun addComposeAttachments(uris: List<Uri>) {
@@ -594,83 +854,142 @@ class MessagesViewModel @Inject constructor(
             else selected.add(r)
             s.copy(selectedRecipients = selected)
         }
+        scheduleComposeAutosave()
     }
 
-    fun sendCompose() {
+    private fun currentComposeDraft(): ComposeDraft {
         val s = _state.value
-        if (s.isSending) return
-        val pending = s.composePendingCheck
+        return ComposeDraft.of(s.composeSubject, s.composeBody, s.selectedRecipients, s.repliesNotAllowed)
+    }
+
+    /** Keep the draft on disk while typing, so a process death never loses it. */
+    private fun scheduleComposeAutosave() {
+        if (!_state.value.showCompose) return
+        composeDraftJob?.cancel()
+        composeDraftJob = viewModelScope.launch {
+            delay(DRAFT_SAVE_DEBOUNCE_MS)
+            val draft = currentComposeDraft()
+            // A blank form or the untouched preselection is not a draft worth keeping.
+            if (!draft.sameContentAs(composeBaseline) || _state.value.composeDraftRestored) {
+                drafts.saveCompose(draft)
+            }
+        }
+    }
+
+    private fun flushComposeDraft() {
+        val job = composeDraftJob ?: return
+        if (!job.isActive) return
+        job.cancel()
+        if (_state.value.showCompose) {
+            val draft = currentComposeDraft()
+            if (!draft.sameContentAs(composeBaseline) || _state.value.composeDraftRestored) {
+                drafts.saveCompose(draft)
+            }
+        }
+    }
+
+    private fun composeNoticeFor(subject: String, body: String): SendNotice? {
+        val key = outbox.composeKey(subject, body) ?: return null
+        return when (outbox.find(key)?.status) {
+            OutboxStatus.UNKNOWN, OutboxStatus.SENDING -> SendNotice.UNSURE
+            OutboxStatus.SENT -> SendNotice.ALREADY_SENT
+            null -> null
+        }
+    }
+
+    /**
+     * Send the new message. Like [sendReply]: one tap is at most one send, an earlier unresolved
+     * send of the same subject + text is checked in "Sendte beskeder" first unless [force].
+     */
+    fun sendCompose(force: Boolean = false) {
+        val s = _state.value
+        if (s.isSending || s.isChecking) return
+        val key = outbox.composeKey(s.composeSubject, s.composeBody) ?: return
+        val startedAt = LocalDateTime.now(LECTIO_ZONE)
+        val record = OutboxRecord(
+            key = key,
+            kind = OutboxKind.COMPOSE,
+            status = OutboxStatus.SENDING,
+            subject = s.composeSubject,
+            body = s.composeBody,
+            sendStartedAt = startedAt.toString(),
+        )
+        val draft = ComposeMessageDraft(
+            subject = s.composeSubject,
+            body = s.composeBody,
+            recipientIds = s.selectedRecipients.map { it.id },
+            recipientNames = s.selectedRecipients.map { it.name },
+            repliesNotAllowed = s.repliesNotAllowed,
+            attachments = s.composeAttachments,
+        )
+        composeDraftJob?.cancel()
+        drafts.saveCompose(currentComposeDraft())
         viewModelScope.launch {
-            _state.update { it.copy(isSending = true, composeMessage = null) }
-
-            // A previous attempt may have landed: look in "Sendte beskeder" before re-sending.
-            if (pending != null) {
-                when (repository.verifyComposeLanded(pending.subject, pending.sendStartedAt)) {
-                    WriteVerification.LANDED -> {
-                        onComposeSent(s)
-                        return@launch
+            _state.update { it.copy(isSending = true, composeMessage = null, composeNotice = null) }
+            val outcome = sendFlow.run(
+                record = record,
+                force = force,
+                send = {
+                    try {
+                        withTimeout(SEND_TIMEOUT_MS) { repository.compose(draft) }
+                    } catch (_: TimeoutCancellationException) {
+                        AppResult.Failure(AppError.WriteOutcomeUnknown("client_timeout"))
                     }
-                    WriteVerification.NOT_LANDED -> Unit
-                    WriteVerification.UNKNOWN -> if (!pending.rechecked) {
-                        _state.update {
-                            it.copy(
-                                isSending = false,
-                                composeMessage = UiText.Res(R.string.message_compose_maybe_sent),
-                                composePendingCheck = pending.copy(rechecked = true),
-                            )
-                        }
-                        return@launch
-                    }
-                }
-                _state.update { it.copy(composePendingCheck = null) }
-            }
-
-            val draft = ComposeMessageDraft(
-                subject = s.composeSubject,
-                body = s.composeBody,
-                recipientIds = s.selectedRecipients.map { it.id },
-                recipientNames = s.selectedRecipients.map { it.name },
-                repliesNotAllowed = s.repliesNotAllowed,
-                attachments = s.composeAttachments,
+                },
+                verify = { r -> verifyCompose(r, startedAt) },
             )
-            val startedAt = LocalDateTime.now(LECTIO_ZONE)
-            val res = try {
-                withTimeout(SEND_TIMEOUT_MS) {
-                    repository.compose(draft)
+            when (outcome) {
+                SendOutcome.Sent -> onComposeSent(s)
+                SendOutcome.AlreadySent -> _state.update {
+                    it.copy(isSending = false, composeNotice = SendNotice.ALREADY_SENT)
                 }
-            } catch (_: TimeoutCancellationException) {
-                AppResult.Failure(AppError.WriteOutcomeUnknown("client_timeout"))
-            }
-            when (res) {
-                is AppResult.Success -> onComposeSent(s)
-                is AppResult.Failure -> {
+                SendOutcome.Unsure -> {
                     reviewPromptCoordinator.reportRecentError()
-                    if (res.error is AppError.WriteOutcomeUnknown) {
-                        when (repository.verifyComposeLanded(draft.subject, startedAt)) {
-                            WriteVerification.LANDED -> onComposeSent(s)
-                            WriteVerification.NOT_LANDED -> _state.update {
-                                it.copy(
-                                    isSending = false,
-                                    composeMessage = UiText.Res(R.string.message_compose_not_sent),
-                                )
-                            }
-                            WriteVerification.UNKNOWN -> _state.update {
-                                it.copy(
-                                    isSending = false,
-                                    composeMessage = UiText.Res(R.string.message_compose_maybe_sent),
-                                    composePendingCheck = PendingComposeCheck(draft.subject, startedAt),
-                                )
-                            }
-                        }
-                        return@launch
-                    }
+                    _state.update { it.copy(isSending = false, composeNotice = SendNotice.UNSURE) }
+                }
+                is SendOutcome.NotSent -> {
+                    reviewPromptCoordinator.reportRecentError()
                     _state.update {
-                        it.copy(isSending = false, composeMessage = res.error.toUiText())
+                        it.copy(
+                            isSending = false,
+                            composeMessage = if (outcome.error is AppError.WriteOutcomeUnknown) {
+                                UiText.Res(R.string.message_compose_not_sent)
+                            } else {
+                                outcome.error.toUiText()
+                            },
+                        )
                     }
+                }
+                SendOutcome.Busy -> _state.update { it.copy(isSending = false) }
+            }
+        }
+    }
+
+    /** "Tjek igen": look in "Sendte beskeder" for the message, without sending anything. */
+    fun recheckCompose() {
+        val s = _state.value
+        if (s.isSending || s.isChecking) return
+        val key = outbox.composeKey(s.composeSubject, s.composeBody) ?: return
+        val fallbackStart = LocalDateTime.now(LECTIO_ZONE)
+        viewModelScope.launch {
+            _state.update { it.copy(isChecking = true, composeMessage = null) }
+            val outcome = sendFlow.recheck(key) { r -> verifyCompose(r, fallbackStart) }
+            _state.update {
+                when (outcome) {
+                    null -> it.copy(
+                        isChecking = false,
+                        composeNotice = null,
+                        composeMessage = UiText.Res(R.string.message_compose_not_there),
+                    )
+                    SendOutcome.AlreadySent -> it.copy(isChecking = false, composeNotice = SendNotice.ALREADY_SENT)
+                    else -> it.copy(isChecking = false, composeNotice = SendNotice.UNSURE)
                 }
             }
         }
     }
+
+    private suspend fun verifyCompose(record: OutboxRecord, fallbackStart: LocalDateTime) =
+        repository.verifyComposeLanded(record.subject, record.sendStartedAtLocal ?: fallbackStart)
 
     private fun onComposeSent(s: MessagesUiState) {
         PostHog.capture(
@@ -682,15 +1001,21 @@ class MessagesViewModel @Inject constructor(
                 "has_formatting" to s.composeBody.contains('['),
             ),
         )
+        composeDraftJob?.cancel()
+        drafts.clearCompose()
+        composeBaseline = ComposeDraft()
         _state.update {
             it.copy(
                 showCompose = false,
                 isSending = false,
-                composeMessage = UiText.Res(R.string.message_sent),
+                composeMessage = null,
+                composeNotice = null,
+                composeDraftRestored = false,
+                showLeaveComposeDialog = false,
                 recipientQuery = "",
                 composeAttachments = emptyList(),
                 repliesNotAllowed = false,
-                composePendingCheck = null,
+                notice = MessagesNotice(nextNoticeId(), UiText.Res(R.string.message_sent)),
             )
         }
         reviewPromptCoordinator.maybePrompt(ReviewTrigger.MessageSent)
@@ -746,17 +1071,14 @@ class MessagesViewModel @Inject constructor(
         deleteThread(detail.thread)
     }
 
+    /**
+     * Call only after the user confirmed. The thread leaves the list (and an open detail closes)
+     * only once Lectio confirmed the delete; see [ThreadDeletion].
+     */
     fun deleteThread(thread: MessageThread) {
+        if (!MessageRepository.canDelete(thread)) return
         viewModelScope.launch {
-            // Keep the thread visible if Lectio didn't confirm the delete.
-            if (repository.deleteThread(thread) is AppResult.Failure) return@launch
-            _state.update { s ->
-                s.copy(
-                    detail = if (s.detail?.thread?.id == thread.id) null else s.detail,
-                    threads = s.threads.filterNot { it.id == thread.id },
-                )
-            }
-            repository.refreshUnreadBadge()
+            if (deletion.delete(thread)) repository.refreshUnreadBadge()
         }
     }
 
@@ -785,11 +1107,16 @@ class MessagesViewModel @Inject constructor(
         }
     }
 
+    private fun threadKey(thread: MessageThread): String = thread.normalizedId.ifBlank { thread.id }
+
     companion object {
         const val MAX_ATTACHMENTS = 10
 
         /** Wall-clock budget for multi-step Lectio compose/reply (includes queue wait). */
         private const val SEND_TIMEOUT_MS = 120_000L
+
+        /** Drafts hit disk this long after the last keystroke (and on leave / send). */
+        private const val DRAFT_SAVE_DEBOUNCE_MS = 400L
         private val LECTIO_ZONE: ZoneId = ZoneId.of("Europe/Copenhagen")
     }
 }

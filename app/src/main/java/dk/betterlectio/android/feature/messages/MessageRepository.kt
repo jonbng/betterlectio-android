@@ -10,6 +10,7 @@ import dk.betterlectio.android.core.cache.CachePolicy
 import dk.betterlectio.android.core.cache.freshness
 import dk.betterlectio.android.core.lectio.LectioClient
 import dk.betterlectio.android.core.lectio.model.FetchPriority
+import dk.betterlectio.android.core.lectio.scrape.LectioUrls
 import dk.betterlectio.android.core.lectio.scrape.SmartPostback
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppError
@@ -600,6 +601,19 @@ class MessageRepository @Inject constructor(
         thread: MessageThread,
         body: String,
         entriesBefore: List<ThreadEntry>,
+    ): WriteVerification = verifyReplyLanded(
+        thread = thread,
+        body = body,
+        entryCountBefore = entriesBefore.size,
+        matchesBefore = MessageWriteVerifier.countMatches(entriesBefore, body),
+    )
+
+    /** [verifyReplyLanded] from a persisted outbox baseline (counts instead of entries). */
+    suspend fun verifyReplyLanded(
+        thread: MessageThread,
+        body: String,
+        entryCountBefore: Int,
+        matchesBefore: Int,
     ): WriteVerification {
         val student = session.currentStudent ?: return WriteVerification.UNKNOWN
         if (student.isDemo) return WriteVerification.LANDED
@@ -614,7 +628,7 @@ class MessageRepository @Inject constructor(
         val key = threadCacheKey(student.studentId, thread.normalizedId)
         cache.remove(key)
         cache.put(key, html)
-        val landed = MessageWriteVerifier.replyLanded(entriesBefore, detail.entries, body)
+        val landed = MessageWriteVerifier.replyLanded(entryCountBefore, matchesBefore, detail.entries, body)
         if (landed) invalidateMessageListCache()
         return if (landed) WriteVerification.LANDED else WriteVerification.NOT_LANDED
     }
@@ -722,7 +736,35 @@ class MessageRepository @Inject constructor(
         }
     }
 
+    /**
+     * Lectio's thread page for the system browser ("Åbn i Lectio"). Null in demo or without a
+     * session. The browser has its own Lectio login: the app's cookies are never handed over,
+     * so the autologin key is only ever rotated by the app's own session code.
+     */
+    fun lectioWebUrl(thread: MessageThread): String? {
+        val student = session.currentStudent ?: return null
+        if (student.isDemo) return null
+        return LectioUrls.messageThreadWebUrl(student.gymId, thread.normalizedId)
+    }
+
+    /**
+     * After a delete whose outcome is unknown: re-read the thread's folder straight from Lectio.
+     * True = still listed, false = gone, null = could not tell.
+     */
+    suspend fun isThreadStillListed(thread: MessageThread): Boolean? {
+        val student = session.currentStudent ?: return null
+        if (student.isDemo) return demoState.find(thread.id) != null
+        val html = (fetchFolderHtml(thread.folderId) as? AppResult.Success)?.data ?: return null
+        if (isLectioErrorPage(html) || !MessageParser.looksLikeThreadList(html)) return null
+        return MessageParser.parseThreadList(html, thread.folderId)
+            .any { it.normalizedId == thread.normalizedId }
+    }
+
     suspend fun deleteThread(thread: MessageThread): AppResult<Unit> {
+        if (!canDelete(thread)) {
+            // "Slet/gendan" is one toggle in Lectio: in the deleted folder it would restore.
+            return AppResult.Failure(AppError.Unknown("Tråden ligger allerede i Slettede"))
+        }
         if (session.currentStudent?.isDemo == true) {
             demoState.delete(thread.id)
             _unreadCount.value = demoState.unreadCount()
@@ -1130,6 +1172,9 @@ class MessageRepository @Inject constructor(
 
         fun folderListPostPath(folderId: String): String =
             "beskeder2.aspx?mappeid=$folderId"
+
+        /** Threads in "Alle slettede" can't be deleted again (Lectio's button would restore). */
+        fun canDelete(thread: MessageThread): Boolean = thread.folderId != MessageFolder.DELETED.id
 
         fun listCacheKey(studentId: String, folderId: String) =
             "messages_${studentId}_${folderId}"

@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
@@ -94,11 +95,15 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -119,6 +124,7 @@ import dk.betterlectio.android.feature.attachments.AttachmentMime
 import dk.betterlectio.android.feature.messages.ComposeAttachment
 import dk.betterlectio.android.feature.messages.MessageSearch
 import dk.betterlectio.android.feature.messages.MessageFolder
+import dk.betterlectio.android.feature.messages.MessageRecipientKind
 import dk.betterlectio.android.feature.messages.MessageThread
 import dk.betterlectio.android.feature.messages.MessageThreadDetail
 import dk.betterlectio.android.feature.messages.MessageReactionEmoji
@@ -139,9 +145,11 @@ import dk.betterlectio.android.ui.components.LectioHtmlBody
 import dk.betterlectio.android.ui.components.ListSkeleton
 import dk.betterlectio.android.ui.components.SectionHeader
 import dk.betterlectio.android.ui.components.UnreadDot
+import dk.betterlectio.android.ui.components.openInSystemBrowser
 import dk.betterlectio.android.ui.components.bbcode.BbcodeEditor
 import java.time.LocalDate
 import java.time.Instant
+import java.util.Locale
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.launch
@@ -175,15 +183,18 @@ fun MessagesScreen(
     }
 
     // When compose is opened without going through the FAB (e.g. external handoff),
-    // push the compose route once showCompose becomes true.
+    // push the compose route once showCompose becomes true. Compose closes (sent, saved as
+    // draft, discarded) by clearing showCompose: pop the route then, never before.
     LaunchedEffect(state.showCompose) {
+        val route = navController.currentBackStackEntry?.destination?.route
         if (state.showCompose) {
-            val route = navController.currentBackStackEntry?.destination?.route
             if (route != MsgRoutes.COMPOSE) {
                 navController.navigate(MsgRoutes.COMPOSE) {
                     launchSingleTop = true
                 }
             }
+        } else if (route == MsgRoutes.COMPOSE) {
+            navController.popBackStack()
         }
     }
 
@@ -243,14 +254,10 @@ fun MessagesScreen(
                     },
                 ) { p ->
                     when {
-                        state.loading -> ListSkeleton(modifier = Modifier.padding(p))
-                        state.error != null -> ErrorBox(
-                            error = state.error,
-                            onRetry = {
-                                // Pop back so the user can re-open from the list
-                                viewModel.closeDetail()
-                                navController.popBackStack()
-                            },
+                        state.detailError != null -> ErrorBox(
+                            error = state.detailError,
+                            // Re-open the same thread; the user stays where they are.
+                            onRetry = viewModel::retryOpenThread,
                             modifier = Modifier.padding(p),
                         )
                         else -> ListSkeleton(modifier = Modifier.padding(p))
@@ -262,6 +269,16 @@ fun MessagesScreen(
                     replyText = state.replyText,
                     replyAttachments = state.replyAttachments,
                     replyError = state.replyError,
+                    replyNotice = state.replyNotice,
+                    isChecking = state.isChecking,
+                    deleting = detail.thread.id in state.deletingThreadIds,
+                    canDelete = viewModel.canDelete(detail.thread),
+                    lectioUrl = remember(detail.thread.id) { viewModel.lectioUrl(detail.thread) },
+                    notice = state.notice,
+                    onNoticeShown = viewModel::consumeNotice,
+                    onRecheckReply = viewModel::recheckReply,
+                    onSendReplyAnyway = { viewModel.sendReply(force = true) },
+                    onDiscardReply = viewModel::discardReply,
                     reactionPendingTarget = state.reactionPendingTarget,
                     reactionError = state.reactionError,
                     editDraft = state.editDraft,
@@ -272,7 +289,7 @@ fun MessagesScreen(
                     editError = state.editError,
                     isSending = state.isSending,
                     onReplyChange = viewModel::onReplyChange,
-                    onSendReply = viewModel::sendReply,
+                    onSendReply = { viewModel.sendReply() },
                     onAddReplyAttachments = viewModel::addReplyAttachments,
                     onRemoveReplyAttachment = viewModel::removeReplyAttachment,
                     onReact = viewModel::react,
@@ -284,10 +301,9 @@ fun MessagesScreen(
                     onMarkRead = viewModel::markRead,
                     onMarkUnread = viewModel::markUnread,
                     onToggleFlag = viewModel::toggleFlag,
-                    onDelete = {
-                        viewModel.deleteCurrent()
-                        navController.popBackStack()
-                    },
+                    // Asked first (dialog in the pane); the screen pops by itself once Lectio
+                    // confirmed (detail -> null), and stays put with a snackbar if it failed.
+                    onDelete = viewModel::deleteCurrent,
                     onBack = {
                         closeThread()
                     },
@@ -297,21 +313,18 @@ fun MessagesScreen(
         composable(MsgRoutes.COMPOSE) {
             val focusManager = LocalFocusManager.current
             val keyboardController = LocalSoftwareKeyboardController.current
-            val closeCompose = {
+            // Back asks the view model; it closes directly or asks "Gem som kladde?" first.
+            // The route pops when showCompose turns false (see above).
+            val requestClose = {
                 focusManager.clearFocus(force = true)
                 keyboardController?.hide()
-                viewModel.closeCompose()
-                navController.popBackStack()
-                Unit
+                viewModel.requestCloseCompose()
             }
-            BackHandler(onBack = closeCompose)
+            BackHandler(onBack = requestClose)
             MessageComposePane(
                 state = state,
                 viewModel = viewModel,
-                onBack = closeCompose,
-                onSent = {
-                    navController.popBackStack()
-                },
+                onBack = requestClose,
             )
         }
     }
@@ -328,13 +341,17 @@ private fun MessageListPane(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val locale = LocalConfiguration.current.locales[0]
-    val timeFmt = remember(locale) { DateTimeFormatter.ofPattern("d. MMM", locale) }
+    val yesterdayLabel = stringResource(R.string.message_list_yesterday)
+    val timeLabel: (LocalDateTime) -> String = remember(locale, yesterdayLabel) {
+        { value -> formatThreadListTime(value, LocalDate.now(), locale, yesterdayLabel) }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val markedReadLabel = stringResource(R.string.message_marked_read_snackbar)
     val markedUnreadLabel = stringResource(R.string.message_marked_unread_snackbar)
-    val deletedLabel = stringResource(R.string.message_deleted_snackbar)
     var searchQuery by remember { mutableStateOf("") }
+    var confirmDelete by remember { mutableStateOf<MessageThread?>(null) }
+    NoticeSnackbar(state.notice, snackbarHostState, viewModel::consumeNotice)
     val filteredThreads = remember(state.threads, searchQuery) {
         MessageSearch.filter(state.threads, searchQuery)
     }
@@ -445,7 +462,10 @@ private fun MessageListPane(
                                 items(section.threads, key = { it.id }) { thread ->
                                     SwipeableMessageRow(
                                         thread = thread,
-                                        timeFmt = timeFmt,
+                                        timeLabel = timeLabel,
+                                        hasDraft = thread.normalizedId.ifBlank { thread.id } in state.replyDraftThreadIds,
+                                        deleting = thread.id in state.deletingThreadIds,
+                                        canDelete = viewModel.canDelete(thread),
                                         onOpen = { onOpenThread(thread) },
                                         onToggleRead = {
                                             if (thread.unread) {
@@ -460,12 +480,9 @@ private fun MessageListPane(
                                                 }
                                             }
                                         },
-                                        onDelete = {
-                                            viewModel.deleteThread(thread)
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar(deletedLabel)
-                                            }
-                                        },
+                                        // Ask first; "Tråden er slettet" comes from the view
+                                        // model once Lectio confirmed.
+                                        onDelete = { confirmDelete = thread },
                                     )
                                     AppListDivider()
                                 }
@@ -483,6 +500,75 @@ private fun MessageListPane(
             }
         }
     }
+    confirmDelete?.let { thread ->
+        DeleteThreadDialog(
+            onConfirm = {
+                confirmDelete = null
+                viewModel.deleteThread(thread)
+            },
+            onDismiss = { confirmDelete = null },
+        )
+    }
+}
+
+/** Shows [notice] once in [host], then tells the view model it was shown. */
+@Composable
+private fun NoticeSnackbar(
+    notice: MessagesNotice?,
+    host: SnackbarHostState,
+    onShown: (Long) -> Unit,
+) {
+    val text = notice?.text?.asString()
+    // Its own scope: consuming the notice changes the effect key, which must not cancel the
+    // snackbar that is being shown.
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(notice?.id) {
+        if (notice != null && text != null) {
+            onShown(notice.id)
+            scope.launch { host.showSnackbar(text) }
+        }
+    }
+}
+
+@Composable
+private fun DeleteThreadDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.Delete, contentDescription = null) },
+        title = { Text(stringResource(R.string.message_delete_confirm_title)) },
+        text = { Text(stringResource(R.string.message_delete_confirm_body)) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(
+                    stringResource(R.string.message_delete),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
+}
+
+/**
+ * List row time: `HH:mm` for today, "i går" for yesterday, else `d. MMM` (Lectio's own list
+ * shows the same granularity).
+ */
+internal fun formatThreadListTime(
+    value: LocalDateTime,
+    today: LocalDate,
+    locale: Locale,
+    yesterdayLabel: String,
+): String = when (value.toLocalDate()) {
+    today -> value.format(DateTimeFormatter.ofPattern("HH:mm", locale))
+    today.minusDays(1) -> yesterdayLabel
+    else -> value.format(DateTimeFormatter.ofPattern("d. MMM", locale))
 }
 
 internal data class MessageDateSection(
@@ -532,7 +618,10 @@ internal fun groupThreadsByRecency(
 @Composable
 private fun SwipeableMessageRow(
     thread: MessageThread,
-    timeFmt: DateTimeFormatter,
+    timeLabel: (LocalDateTime) -> String,
+    hasDraft: Boolean,
+    deleting: Boolean,
+    canDelete: Boolean,
     onOpen: () -> Unit,
     onToggleRead: () -> Unit,
     onDelete: () -> Unit,
@@ -540,6 +629,7 @@ private fun SwipeableMessageRow(
     val dismissState = rememberSwipeToDismissBoxState(
         positionalThreshold = { totalDistance -> totalDistance * 0.4f },
     )
+    val deletingLabel = stringResource(R.string.message_deleting)
 
     LaunchedEffect(dismissState, thread.id) {
         var actionConsumed = false
@@ -604,12 +694,14 @@ private fun SwipeableMessageRow(
                 )
             }
         },
-        enableDismissFromStartToEnd = true,
-        enableDismissFromEndToStart = true,
+        enableDismissFromStartToEnd = !deleting,
+        enableDismissFromEndToStart = canDelete && !deleting,
     ) {
         AppListRow(
             onClick = onOpen,
-            modifier = Modifier.background(MaterialTheme.colorScheme.surface),
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.surface)
+                .alpha(if (deleting) 0.5f else 1f),
             leading = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     UnreadDot(visible = thread.unread)
@@ -627,8 +719,25 @@ private fun SwipeableMessageRow(
             },
             trailing = {
                 Column(horizontalAlignment = Alignment.End) {
-                    thread.dateChanged?.let {
-                        AppListMeta(it.toLocalDate().format(timeFmt))
+                    if (deleting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .semantics { contentDescription = deletingLabel },
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        thread.dateChanged?.let {
+                            AppListMeta(timeLabel(it))
+                        }
+                    }
+                    if (hasDraft) {
+                        Text(
+                            stringResource(R.string.message_draft_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
                     }
                     if (thread.flagged) {
                         Icon(
@@ -656,6 +765,16 @@ private fun MessageThreadPane(
     replyText: String,
     replyAttachments: List<ComposeAttachment>,
     replyError: UiText?,
+    replyNotice: SendNotice?,
+    isChecking: Boolean,
+    deleting: Boolean,
+    canDelete: Boolean,
+    lectioUrl: String?,
+    notice: MessagesNotice?,
+    onNoticeShown: (Long) -> Unit,
+    onRecheckReply: () -> Unit,
+    onSendReplyAnyway: () -> Unit,
+    onDiscardReply: () -> Unit,
     reactionPendingTarget: dk.betterlectio.android.feature.messages.MessageLocator?,
     reactionError: UiText?,
     editDraft: dk.betterlectio.android.feature.messages.MessageEditDraft?,
@@ -684,6 +803,12 @@ private fun MessageThreadPane(
     val snackbarHostState = remember { SnackbarHostState() }
     val locale = LocalConfiguration.current.locales[0]
     val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val openFailedLabel = stringResource(R.string.message_open_in_lectio_failed)
+    var confirmDelete by remember { mutableStateOf(false) }
+    var overflowOpen by remember { mutableStateOf(false) }
+    NoticeSnackbar(notice, snackbarHostState, onNoticeShown)
     var pickerEntryId by remember { mutableStateOf<String?>(null) }
     var reactorGroup by remember { mutableStateOf<MessageReactionGroup?>(null) }
     var actionEntryId by remember { mutableStateOf<String?>(null) }
@@ -714,6 +839,7 @@ private fun MessageThreadPane(
     LaunchedEffect(editLoading) {
         if (!editLoading) loadingEditEntryId = null
     }
+    val deletingLabel = stringResource(R.string.message_deleting)
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing.only(
             WindowInsetsSides.Horizontal + WindowInsetsSides.Top,
@@ -766,12 +892,52 @@ private fun MessageThreadPane(
                             },
                         )
                     }
-                    IconButton(onClick = onDelete) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = stringResource(R.string.message_delete),
-                            tint = MaterialTheme.colorScheme.error,
-                        )
+                    if (canDelete) {
+                        IconButton(onClick = { confirmDelete = true }, enabled = !deleting) {
+                            if (deleting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .semantics {
+                                            contentDescription = deletingLabel
+                                        },
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = stringResource(R.string.message_delete),
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                    if (lectioUrl != null) {
+                        Box {
+                            IconButton(onClick = { overflowOpen = true }) {
+                                Icon(
+                                    Icons.Default.MoreVert,
+                                    contentDescription = stringResource(R.string.message_more_actions),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = overflowOpen,
+                                onDismissRequest = { overflowOpen = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.message_open_in_lectio)) },
+                                    leadingIcon = {
+                                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        overflowOpen = false
+                                        if (!openInSystemBrowser(context, lectioUrl)) {
+                                            scope.launch { snackbarHostState.showSnackbar(openFailedLabel) }
+                                        }
+                                    },
+                                )
+                            }
+                        }
                     }
                 },
             )
@@ -1023,6 +1189,11 @@ private fun MessageThreadPane(
                 replyText = replyText,
                 replyAttachments = replyAttachments,
                 replyError = replyError,
+                replyNotice = replyNotice,
+                isChecking = isChecking,
+                onRecheck = onRecheckReply,
+                onSendAnyway = onSendReplyAnyway,
+                onDiscard = onDiscardReply,
                 isSending = isSending || reactionPendingTarget != null,
                 onReplyChange = onReplyChange,
                 onSendReply = onSendReply,
@@ -1030,6 +1201,15 @@ private fun MessageThreadPane(
                 onRemoveAttachment = onRemoveReplyAttachment,
             )
         }
+    }
+    if (confirmDelete) {
+        DeleteThreadDialog(
+            onConfirm = {
+                confirmDelete = false
+                onDelete()
+            },
+            onDismiss = { confirmDelete = false },
+        )
     }
     reactorGroup?.let { group ->
         AlertDialog(
@@ -1112,6 +1292,11 @@ private fun SurfaceReplyBar(
     replyText: String,
     replyAttachments: List<ComposeAttachment>,
     replyError: UiText?,
+    replyNotice: SendNotice?,
+    isChecking: Boolean,
+    onRecheck: () -> Unit,
+    onSendAnyway: () -> Unit,
+    onDiscard: () -> Unit,
     isSending: Boolean,
     onReplyChange: (String) -> Unit,
     onSendReply: () -> Unit,
@@ -1137,9 +1322,26 @@ private fun SurfaceReplyBar(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+        replyNotice?.let { notice ->
+            SendNoticeCard(
+                notice = notice,
+                alreadySentText = stringResource(R.string.message_reply_already_sent),
+                unsureText = stringResource(R.string.message_reply_unsure),
+                busy = isSending || isChecking,
+                onRecheck = onRecheck,
+                onSendAnyway = onSendAnyway,
+                onDiscard = onDiscard,
+            )
+        }
         if (isSending) {
             Text(
                 stringResource(R.string.message_sending),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (isChecking) {
+            Text(
+                stringResource(R.string.message_send_checking),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1160,12 +1362,13 @@ private fun SurfaceReplyBar(
                 minLines = 1,
                 maxLines = 5,
                 showToolbar = false,
-                enabled = !isSending,
+                enabled = !isSending && !isChecking,
                 modifier = Modifier.weight(1f),
             )
             FilledIconButton(
                 onClick = onSendReply,
-                enabled = replyText.isNotBlank() && !isSending,
+                // While the outbox has a verdict, sending goes through its buttons.
+                enabled = replyText.isNotBlank() && !isSending && !isChecking && replyNotice == null,
             ) {
                 if (isSending) {
                     CircularProgressIndicator(
@@ -1189,15 +1392,14 @@ private fun MessageComposePane(
     state: MessagesUiState,
     viewModel: MessagesViewModel,
     onBack: () -> Unit,
-    onSent: () -> Unit,
 ) {
-    LaunchedEffect(state.showCompose, state.composeMessage) {
-        if (!state.showCompose && state.composeMessage != null) onSent()
-    }
+    val busy = state.isSending || state.isChecking
     val canSend = state.composeSubject.isNotBlank() &&
         state.composeBody.isNotBlank() &&
         state.selectedRecipients.isNotEmpty() &&
-        !state.isSending
+        !busy &&
+        // While the outbox has a verdict, sending goes through its buttons.
+        state.composeNotice == null
     val bodyBringIntoViewRequester = remember { BringIntoViewRequester() }
     var bodyFocused by remember { mutableStateOf(false) }
     val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
@@ -1218,7 +1420,7 @@ private fun MessageComposePane(
             TopAppBar(
                 title = { Text(stringResource(R.string.message_compose)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack, enabled = !state.isSending) {
+                    IconButton(onClick = onBack, enabled = !busy) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.cd_back),
@@ -1227,7 +1429,7 @@ private fun MessageComposePane(
                 },
                 actions = {
                     TextButton(
-                        onClick = viewModel::sendCompose,
+                        onClick = { viewModel.sendCompose() },
                         enabled = canSend,
                     ) {
                         if (state.isSending) {
@@ -1252,6 +1454,36 @@ private fun MessageComposePane(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (state.composeDraftRestored) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .padding(start = 12.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(R.string.message_draft_restored),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = viewModel::discardRestoredDraft, enabled = !busy) {
+                        Text(stringResource(R.string.message_draft_discard_restored))
+                    }
+                }
+            }
+            state.composeNotice?.let { notice ->
+                SendNoticeCard(
+                    notice = notice,
+                    alreadySentText = stringResource(R.string.message_compose_already_sent),
+                    unsureText = stringResource(R.string.message_compose_unsure),
+                    busy = busy,
+                    onRecheck = viewModel::recheckCompose,
+                    onSendAnyway = { viewModel.sendCompose(force = true) },
+                    onDiscard = viewModel::discardDraftAndCloseCompose,
+                )
+            }
             OutlinedTextField(
                 value = state.recipientQuery,
                 onValueChange = viewModel::onRecipientQuery,
@@ -1273,7 +1505,7 @@ private fun MessageComposePane(
                             trailingIcon = {
                                 Icon(
                                     Icons.Default.Close,
-                                    contentDescription = stringResource(R.string.cd_clear_search),
+                                    contentDescription = stringResource(R.string.message_recipient_remove),
                                     modifier = Modifier.size(16.dp),
                                 )
                             },
@@ -1297,9 +1529,7 @@ private fun MessageComposePane(
                         },
                     ) {
                         AppListPrimary(r.name, emphasized = true)
-                        if (r.kind.isNotBlank()) {
-                            AppListSecondary(r.kind)
-                        }
+                        recipientKindLabel(r.recipientKind)?.let { AppListSecondary(it) }
                     }
                 }
 
@@ -1356,11 +1586,7 @@ private fun MessageComposePane(
             state.composeMessage?.let {
                 Text(
                     it.asString(),
-                    color = if (state.showCompose) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    },
+                    color = MaterialTheme.colorScheme.error,
                 )
             }
             if (state.isSending) {
@@ -1369,7 +1595,13 @@ private fun MessageComposePane(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            } else if (!canSend) {
+            } else if (state.isChecking) {
+                Text(
+                    stringResource(R.string.message_send_checking),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (!canSend && state.composeNotice == null) {
                 Text(
                     stringResource(R.string.message_compose_send_disabled_hint),
                     style = MaterialTheme.typography.bodySmall,
@@ -1378,7 +1610,151 @@ private fun MessageComposePane(
             }
         }
     }
+    if (state.showLeaveComposeDialog) {
+        LeaveComposeDialog(
+            hasAttachments = state.composeAttachments.isNotEmpty(),
+            onSave = viewModel::saveDraftAndCloseCompose,
+            onDiscard = viewModel::discardDraftAndCloseCompose,
+            onKeepWriting = viewModel::keepWritingCompose,
+        )
+    }
 }
+
+/** Back from compose with unsaved changes. */
+@Composable
+private fun LeaveComposeDialog(
+    hasAttachments: Boolean,
+    onSave: () -> Unit,
+    onDiscard: () -> Unit,
+    onKeepWriting: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onKeepWriting,
+        title = { Text(stringResource(R.string.message_draft_leave_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.message_draft_leave_body))
+                if (hasAttachments) {
+                    Text(
+                        stringResource(R.string.message_draft_attachments_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        // Three choices: stacked full-width buttons read better than a cramped row.
+        confirmButton = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.End,
+            ) {
+                TextButton(onClick = onSave) {
+                    Text(stringResource(R.string.message_draft_save))
+                }
+                TextButton(onClick = onDiscard) {
+                    Text(
+                        stringResource(R.string.message_draft_discard),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                TextButton(onClick = onKeepWriting) {
+                    Text(stringResource(R.string.message_draft_keep_writing))
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun recipientKindLabel(kind: MessageRecipientKind?): String? = when (kind) {
+    MessageRecipientKind.STUDENT -> stringResource(R.string.message_recipient_kind_student)
+    MessageRecipientKind.TEACHER -> stringResource(R.string.message_recipient_kind_teacher)
+    MessageRecipientKind.TEAM -> stringResource(R.string.message_recipient_kind_team)
+    MessageRecipientKind.GROUP -> stringResource(R.string.message_recipient_kind_group)
+    null -> null
+}
+
+/**
+ * The outbox's verdict on the text in a send box, with the only ways forward: look again,
+ * clear it, or send anyway (which takes a second, deliberate tap).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SendNoticeCard(
+    notice: SendNotice,
+    alreadySentText: String,
+    unsureText: String,
+    busy: Boolean,
+    onRecheck: () -> Unit,
+    onSendAnyway: () -> Unit,
+    onDiscard: () -> Unit,
+) {
+    val unsure = notice == SendNotice.UNSURE
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (unsure) MaterialTheme.colorScheme.errorContainer
+                else MaterialTheme.colorScheme.secondaryContainer,
+            )
+            .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 2.dp),
+    ) {
+        Text(
+            if (unsure) unsureText else alreadySentText,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (unsure) MaterialTheme.colorScheme.onErrorContainer
+            else MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            if (unsure) {
+                TextButton(onClick = onRecheck, enabled = !busy) {
+                    Text(stringResource(R.string.message_send_recheck))
+                }
+            } else {
+                TextButton(onClick = onDiscard, enabled = !busy) {
+                    Text(stringResource(R.string.message_draft_discard))
+                }
+            }
+            SendAnywayButton(enabled = !busy, onConfirmed = onSendAnyway)
+        }
+    }
+}
+
+/** "Send alligevel": the first tap arms it ("Tryk igen for at sende"), the second sends. */
+@Composable
+private fun SendAnywayButton(enabled: Boolean, onConfirmed: () -> Unit) {
+    var armed by remember { mutableStateOf(false) }
+    LaunchedEffect(armed) {
+        if (armed) {
+            delay(SEND_ANYWAY_ARM_MS)
+            armed = false
+        }
+    }
+    TextButton(
+        onClick = {
+            if (armed) {
+                armed = false
+                onConfirmed()
+            } else {
+                armed = true
+            }
+        },
+        enabled = enabled,
+    ) {
+        Text(
+            stringResource(if (armed) R.string.message_send_anyway_confirm else R.string.message_send_anyway),
+            fontWeight = if (armed) FontWeight.SemiBold else null,
+            color = if (armed) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified,
+        )
+    }
+}
+
+private const val SEND_ANYWAY_ARM_MS = 4_000L
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

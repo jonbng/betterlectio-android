@@ -136,8 +136,29 @@ data class ComposeMessageDraft(
 data class MessageRecipient(
     val id: String,
     val name: String,
+    /** Stable kind key (directory enum name, e.g. `STUDENT`). Never shown as is: see [recipientKind]. */
     val kind: String = "person",
-)
+) {
+    val recipientKind: MessageRecipientKind? get() = MessageRecipientKind.from(kind)
+}
+
+/** What a recipient is, for the Danish label under the name ("Elev", "Lærer", "Hold", "Gruppe"). */
+enum class MessageRecipientKind {
+    STUDENT,
+    TEACHER,
+    TEAM,
+    GROUP;
+
+    companion object {
+        fun from(raw: String?): MessageRecipientKind? = when (raw?.trim()?.uppercase()) {
+            "STUDENT", "ELEV" -> STUDENT
+            "TEACHER", "LÆRER" -> TEACHER
+            "HOLD", "TEAM" -> TEAM
+            "GROUP", "GRUPPE" -> GROUP
+            else -> null
+        }
+    }
+}
 
 /**
  * Resolved attachment field names from a compose/reply form HTML page.

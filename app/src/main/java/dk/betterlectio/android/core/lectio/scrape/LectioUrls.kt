@@ -50,4 +50,23 @@ object LectioUrls {
 
     fun skemaUrl(gymId: Int, studentId: String): HttpUrl =
         buildUrl(gymId, "SkemaNy.aspx?type=elev&elevid=$studentId")
+
+    /**
+     * Lectio's own deep link to a message thread, for "Åbn i Lectio" in the system browser.
+     * Null when the id is not a plain normalized thread id.
+     */
+    fun messageThreadWebUrl(gymId: Int, normalizedThreadId: String): String? {
+        val id = normalizedThreadId.trim()
+        if (gymId <= 0 || id.isEmpty() || !id.all(Char::isDigit)) return null
+        return "$ORIGIN/lectio/$gymId/beskeder2.aspx?type=visbesked&id=$id"
+    }
+
+    /** The assignment's hand-in page (ElevAflevering.aspx), for "Aflever i Lectio". */
+    fun assignmentWebUrl(gymId: Int, studentId: String, exerciseId: String): String? {
+        val student = studentId.trim()
+        val exercise = exerciseId.trim()
+        if (gymId <= 0 || student.isEmpty() || !student.all(Char::isDigit)) return null
+        if (exercise.isEmpty() || !exercise.all(Char::isDigit)) return null
+        return "$ORIGIN/lectio/$gymId/ElevAflevering.aspx?elevid=$student&exerciseid=$exercise"
+    }
 }
