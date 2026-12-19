@@ -43,6 +43,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -54,6 +57,9 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.AddReaction
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -103,6 +109,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
@@ -124,6 +133,8 @@ import dk.betterlectio.android.feature.attachments.AttachmentMime
 import dk.betterlectio.android.feature.messages.ComposeAttachment
 import dk.betterlectio.android.feature.messages.MessageSearch
 import dk.betterlectio.android.feature.messages.MessageFolder
+import dk.betterlectio.android.feature.messages.MessageFolderGroup
+import dk.betterlectio.android.feature.messages.MessageFolderSections
 import dk.betterlectio.android.feature.messages.MessageRecipientKind
 import dk.betterlectio.android.feature.messages.MessageThread
 import dk.betterlectio.android.feature.messages.MessageThreadDetail
@@ -328,6 +339,47 @@ fun MessagesScreen(
             )
         }
     }
+    state.composeDraftConflict?.let { conflict ->
+        ComposeDraftConflictDialog(
+            conflict = conflict,
+            onContinue = viewModel::continueDraftFromConflict,
+            onStartOver = viewModel::startOverFromConflict,
+            onDismiss = viewModel::dismissDraftConflict,
+        )
+    }
+}
+
+/** "Send besked" from a profile while a draft to someone else is saved. */
+@Composable
+private fun ComposeDraftConflictDialog(
+    conflict: ComposeDraftConflict,
+    onContinue: () -> Unit,
+    onStartOver: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val names = conflict.draftRecipientNames
+    val who = when (names.size) {
+        0 -> stringResource(R.string.message_draft_conflict_someone)
+        1 -> names[0]
+        2 -> stringResource(R.string.message_draft_conflict_two_names, names[0], names[1])
+        else -> stringResource(R.string.message_draft_conflict_many_names, names[0], names.size - 1)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.Drafts, contentDescription = null) },
+        title = { Text(stringResource(R.string.message_draft_conflict_title, who)) },
+        text = { Text(stringResource(R.string.message_draft_conflict_body)) },
+        confirmButton = {
+            TextButton(onClick = onContinue) {
+                Text(stringResource(R.string.message_draft_conflict_continue))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onStartOver) {
+                Text(stringResource(R.string.message_draft_conflict_start_over))
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -351,6 +403,11 @@ private fun MessageListPane(
     val markedUnreadLabel = stringResource(R.string.message_marked_unread_snackbar)
     var searchQuery by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf<MessageThread?>(null) }
+    var showFolderSheet by remember { mutableStateOf(false) }
+    val fixedFolders = remember(state.folders) { state.folders.filter { it.isFixed } }
+    val hasSchoolFolders = remember(state.folders) { state.folders.any { !it.isFixed } }
+    val selectedSchoolFolder = state.selectedFolder.takeIf { !it.isFixed }
+    val folderChipsState = rememberLazyListState()
     NoticeSnackbar(state.notice, snackbarHostState, viewModel::consumeNotice)
     val filteredThreads = remember(state.threads, searchQuery) {
         MessageSearch.filter(state.threads, searchQuery)
@@ -363,7 +420,12 @@ private fun MessageListPane(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.tab_messages)) },
+                title = {
+                    FolderTitle(
+                        folderName = state.selectedFolder.displayName,
+                        onClick = { showFolderSheet = true },
+                    )
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                 ),
@@ -416,16 +478,51 @@ private fun MessageListPane(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f),
                     ),
                 )
+                // A hold/group folder picked in the sheet shows in the last chip; bring it into view.
+                LaunchedEffect(selectedSchoolFolder?.id) {
+                    if (selectedSchoolFolder != null) folderChipsState.animateScrollToItem(fixedFolders.size)
+                }
                 LazyRow(
+                    state = folderChipsState,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(state.folders) { folder ->
+                    items(fixedFolders, key = { it.id }) { folder ->
                         FilterChip(
                             selected = state.selectedFolder.id == folder.id,
                             onClick = { viewModel.selectFolder(folder) },
                             label = { Text(folder.displayName) },
                         )
+                    }
+                    if (hasSchoolFolders || selectedSchoolFolder != null) {
+                        item(key = "school-folders") {
+                            FilterChip(
+                                selected = selectedSchoolFolder != null,
+                                onClick = { showFolderSheet = true },
+                                label = {
+                                    Text(
+                                        selectedSchoolFolder?.displayName
+                                            ?: stringResource(R.string.message_folders_more_chip),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Outlined.FolderOpen,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                    )
+                                },
+                                trailingIcon = {
+                                    Icon(
+                                        Icons.Default.ArrowDropDown,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
                 HorizontalDivider(
@@ -437,7 +534,7 @@ private fun MessageListPane(
                     state.error != null && state.threads.isEmpty() ->
                         ErrorBox(state.error, onRetry = { viewModel.refresh(true) })
                     state.threads.isEmpty() -> EmptyBox(
-                        text = stringResource(R.string.empty_messages),
+                        text = stringResource(R.string.empty_messages_in_folder, state.selectedFolder.displayName),
                         description = stringResource(R.string.empty_messages_folder_hint),
                         icon = Icons.Outlined.MailOutline,
                         actionLabel = stringResource(R.string.message_compose),
@@ -500,6 +597,17 @@ private fun MessageListPane(
             }
         }
     }
+    if (showFolderSheet) {
+        MessageFolderSheet(
+            folders = state.folders,
+            selectedId = state.selectedFolder.id,
+            onPick = { folder ->
+                showFolderSheet = false
+                viewModel.selectFolder(folder)
+            },
+            onDismiss = { showFolderSheet = false },
+        )
+    }
     confirmDelete?.let { thread ->
         DeleteThreadDialog(
             onConfirm = {
@@ -526,6 +634,147 @@ private fun NoticeSnackbar(
         if (notice != null && text != null) {
             onShown(notice.id)
             scope.launch { host.showSnackbar(text) }
+        }
+    }
+}
+
+/** Top bar title: "Beskeder" with the open folder under it; tapping it opens the folder picker. */
+@Composable
+private fun FolderTitle(
+    folderName: String,
+    onClick: () -> Unit,
+) {
+    Column(
+        Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(
+                onClickLabel = stringResource(R.string.message_folders_pick),
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        Text(stringResource(R.string.tab_messages), maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                folderName,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Icon(
+                Icons.Default.ArrowDropDown,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/**
+ * All of Lectio's message folders: the fixed ones first (same order as the chips), then
+ * "Hold", "Indbyggede grupper" and "Egne grupper", each A–Å.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MessageFolderSheet(
+    folders: List<MessageFolder>,
+    selectedId: String,
+    onPick: (MessageFolder) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState()
+    val sections = remember(folders) { MessageFolderSections.of(folders) }
+    val hasSchoolFolders = sections.any { it.group != MessageFolderGroup.FIXED }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Text(
+            stringResource(R.string.message_folders_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+        ) {
+            sections.forEach { section ->
+                if (section.group != MessageFolderGroup.FIXED) {
+                    item(key = "hdr-${section.group.name}") {
+                        SectionHeader(stringResource(folderGroupTitle(section.group)))
+                    }
+                }
+                items(section.folders, key = { "folder-${it.id}" }) { folder ->
+                    MessageFolderRow(
+                        folder = folder,
+                        selected = folder.id == selectedId,
+                        onClick = { onPick(folder) },
+                    )
+                }
+            }
+            if (!hasSchoolFolders) {
+                item(key = "school-pending") {
+                    Text(
+                        stringResource(R.string.message_folders_school_pending),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun folderGroupTitle(group: MessageFolderGroup): Int = when (group) {
+    MessageFolderGroup.HOLD -> R.string.message_folder_group_hold
+    MessageFolderGroup.BUILT_IN_GROUPS -> R.string.message_folder_group_built_in
+    MessageFolderGroup.OWN_GROUPS -> R.string.message_folder_group_own
+    MessageFolderGroup.FIXED, MessageFolderGroup.OTHER -> R.string.message_folder_group_other
+}
+
+@Composable
+private fun MessageFolderRow(
+    folder: MessageFolder,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val unreadLabel = stringResource(R.string.message_folder_unread, folder.unreadCount)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            folder.displayName,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (folder.unreadCount > 0) {
+            Badge(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.semantics { contentDescription = unreadLabel },
+            ) {
+                Text(folder.unreadCount.toString())
+            }
+        }
+        if (selected) {
+            Icon(
+                Icons.Default.Check,
+                contentDescription = stringResource(R.string.message_folder_selected),
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }

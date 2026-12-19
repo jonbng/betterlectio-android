@@ -102,7 +102,34 @@ data class MessagesUiState(
     val showLeaveComposeDialog: Boolean = false,
     /** Normalized ids of threads with a half-written reply ("Kladde" in the list). */
     val replyDraftThreadIds: Set<String> = emptySet(),
+    /** "Send besked" from a profile met a saved draft to someone else: ask before mixing them. */
+    val composeDraftConflict: ComposeDraftConflict? = null,
 )
+
+/**
+ * A saved "Ny besked" draft is addressed to [draftRecipientNames], and the student asked to
+ * write to [requested] (from a profile). They pick: continue the draft, or start over.
+ */
+data class ComposeDraftConflict(
+    val draftRecipientNames: List<String>,
+    val requested: List<MessageRecipient>,
+) {
+    companion object {
+        /**
+         * A conflict only when the saved draft already has recipients and someone asked for is
+         * not among them. A draft without recipients, or one to the same person, just opens.
+         */
+        fun detect(saved: ComposeDraft?, requested: List<MessageRecipient>): ComposeDraftConflict? {
+            if (saved == null || requested.isEmpty()) return null
+            val savedIds = saved.recipients.map { it.id }.toSet()
+            if (savedIds.isEmpty() || requested.all { it.id in savedIds }) return null
+            return ComposeDraftConflict(
+                draftRecipientNames = saved.recipients.map { it.name.trim() }.filter { it.isNotEmpty() },
+                requested = requested,
+            )
+        }
+    }
+}
 
 /** What the outbox knows about the content in a send box. */
 enum class SendNotice {
@@ -143,6 +170,7 @@ class MessagesViewModel @Inject constructor(
     private var composeFreshRecipients: List<MessageRecipient> = emptyList()
 
     init {
+        _state.update { it.copy(folders = repository.knownFolders()) }
         refreshIfStale()
         refreshReplyDraftMarkers()
         viewModelScope.launch {
@@ -189,6 +217,9 @@ class MessagesViewModel @Inject constructor(
     }
 
     private fun applyFolderResult(res: AppResult<List<MessageThread>>, analyticsStartedAt: Long? = null) {
+        // The list page also carries Lectio's folder tree (hold and group folders).
+        val folders = repository.knownFolders()
+        if (folders != _state.value.folders) _state.update { it.copy(folders = folders) }
         when (res) {
                 is AppResult.Success -> {
                     analyticsStartedAt?.let { AppAnalytics.captureLoad("messages", "success", it) }
@@ -222,7 +253,15 @@ class MessagesViewModel @Inject constructor(
 
     fun selectFolder(folder: MessageFolder) {
         refreshJob?.cancel()
-        _state.update { it.copy(selectedFolder = folder) }
+        val switching = folder.id != _state.value.selectedFolder.id
+        _state.update {
+            if (switching) {
+                // Never show the old folder's threads under the new folder's name while loading.
+                it.copy(selectedFolder = folder, threads = emptyList(), error = null)
+            } else {
+                it.copy(selectedFolder = folder)
+            }
+        }
         refreshIfStale()
     }
 
@@ -691,8 +730,43 @@ class MessagesViewModel @Inject constructor(
      * the directory), so starting a message never silently throws away an older one.
      */
     fun openCompose(preselected: List<MessageRecipient> = emptyList()) {
-        composeDraftJob?.cancel()
         val saved = drafts.loadCompose()
+        // A draft to someone else: ask instead of silently adding the new person to it.
+        val conflict = ComposeDraftConflict.detect(saved, preselected)
+        if (conflict != null) {
+            _state.update { it.copy(composeDraftConflict = conflict) }
+            return
+        }
+        showCompose(saved, preselected)
+    }
+
+    /** "Fortsæt kladden": open the saved draft as it is. "Kassér kladde" then starts a message to the profile person. */
+    fun continueDraftFromConflict() {
+        val conflict = _state.value.composeDraftConflict ?: return
+        _state.update { it.copy(composeDraftConflict = null) }
+        showCompose(drafts.loadCompose(), preselected = emptyList(), freshRecipients = conflict.requested)
+    }
+
+    /** "Start forfra": drop the old draft and write to the person from the profile. */
+    fun startOverFromConflict() {
+        val conflict = _state.value.composeDraftConflict ?: return
+        composeDraftJob?.cancel()
+        drafts.clearCompose()
+        _state.update { it.copy(composeDraftConflict = null) }
+        showCompose(saved = null, preselected = conflict.requested)
+    }
+
+    /** Dialog dismissed: nothing opens and the draft stays. */
+    fun dismissDraftConflict() {
+        _state.update { it.copy(composeDraftConflict = null) }
+    }
+
+    private fun showCompose(
+        saved: ComposeDraft?,
+        preselected: List<MessageRecipient>,
+        freshRecipients: List<MessageRecipient> = preselected,
+    ) {
+        composeDraftJob?.cancel()
         val recipients = buildList {
             saved?.toRecipients()?.let(::addAll)
             preselected.filterNot { p -> any { it.id == p.id } }.let(::addAll)
@@ -700,7 +774,7 @@ class MessagesViewModel @Inject constructor(
         val subject = saved?.subject.orEmpty()
         val body = saved?.body.orEmpty()
         val repliesNotAllowed = saved?.repliesNotAllowed ?: false
-        composeFreshRecipients = preselected
+        composeFreshRecipients = freshRecipients
         composeBaseline = ComposeDraft.of(subject, body, recipients, repliesNotAllowed)
         _state.update {
             it.copy(

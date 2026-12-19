@@ -45,6 +45,38 @@ class MessageRepository @Inject constructor(
 
     fun isDemoSession(): Boolean = session.currentStudent?.isDemo == true
 
+    /** Last folder tree read from Lectio, per student id (memory copy of [folderTreeCacheKey]). */
+    private val folderTrees = java.util.concurrent.ConcurrentHashMap<String, List<MessageFolder>>()
+
+    /**
+     * Every folder the student can open: the fixed ones plus the hold and group folders from the
+     * last list page Lectio sent (kept on disk per student). Just the defaults until a list page
+     * has been read once.
+     */
+    fun knownFolders(): List<MessageFolder> {
+        val student = session.currentStudent ?: return MessageFolder.defaults
+        if (student.isDemo) return demoState.folders()
+        folderTrees[student.studentId]?.let { return it }
+        val stored = MessageFolderTreeCodec.decode(cache.get(folderTreeCacheKey(student.studentId)))
+            ?: return MessageFolder.defaults
+        folderTrees[student.studentId] = stored
+        return stored
+    }
+
+    /**
+     * Keeps the tree from a list page that was fetched anyway (no extra request). A page whose
+     * tree can't be read leaves the last good tree alone.
+     */
+    private suspend fun parseFolderTree(html: String): MessageFolderTree =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { MessageFolderParser.parse(html) }
+
+    private fun rememberFolderTree(studentId: String, tree: MessageFolderTree) {
+        if (!tree.fromLectio) return
+        if (folderTrees[studentId] == tree.folders) return
+        folderTrees[studentId] = tree.folders
+        cache.put(folderTreeCacheKey(studentId), MessageFolderTreeCodec.encode(tree.folders))
+    }
+
     suspend fun loadFolder(
         folder: MessageFolder = MessageFolder.NEWEST,
         forceRefresh: Boolean = false,
@@ -64,6 +96,9 @@ class MessageRepository @Inject constructor(
                 if (MessageParser.looksLikeThreadList(cached)) {
                     val parsed = MessageParser.parseThreadList(cached, folder.id)
                     if (parsed.isNotEmpty()) {
+                        if (!folderTrees.containsKey(student.studentId)) {
+                            rememberFolderTree(student.studentId, parseFolderTree(cached))
+                        }
                         if (folder.id == MessageFolder.UNREAD.id) _unreadCount.value = parsed.size
                         return AppResult.Success(parsed)
                     }
@@ -96,6 +131,20 @@ class MessageRepository @Inject constructor(
                 if (isLectioErrorPage(html) || !MessageParser.looksLikeThreadList(html)) {
                     return AppResult.Failure(
                         AppError.Unknown("Kunne ikke hente beskeder (Lectio fejlside)"),
+                    )
+                }
+                val tree = parseFolderTree(html)
+                rememberFolderTree(student.studentId, tree)
+                // Lectio keeps the open folder in the session: if the page shows another folder
+                // than the one asked for (the switch post failed and we got the seed page), its
+                // threads must not be shown or cached under this folder's name.
+                val shown = tree.selectedFolderId
+                if (shown != null && shown != folder.id) {
+                    timber.log.Timber.w("messages list folder mismatch asked=%s shown=%s", folder.id, shown)
+                    val roomCached = offlineMessages.loadFolder(student.studentId, folder.id)
+                    if (roomCached.isNotEmpty()) return AppResult.Success(roomCached)
+                    return AppResult.Failure(
+                        AppError.Unknown("Lectio åbnede en anden mappe end den, du valgte. Prøv igen."),
                     )
                 }
                 val parsed = MessageParser.parseThreadList(html, folder.id)
@@ -1157,7 +1206,7 @@ class MessageRepository @Inject constructor(
 
     private fun invalidateMessageListCache() {
         val studentId = session.currentStudent?.studentId ?: return
-        for (folder in MessageFolder.defaults) {
+        for (folder in (MessageFolder.defaults + knownFolders()).distinctBy { it.id }) {
             cache.remove(listCacheKey(studentId, folder.id))
         }
     }
@@ -1178,6 +1227,9 @@ class MessageRepository @Inject constructor(
 
         fun listCacheKey(studentId: String, folderId: String) =
             "messages_${studentId}_${folderId}"
+
+        /** Not under the `messages_` prefix, so clearing list pages never drops the tree. */
+        fun folderTreeCacheKey(studentId: String) = "msgfoldertree_${studentId}"
 
         fun threadCacheKey(studentId: String, normalizedId: String) =
             "message_thread_${studentId}_${normalizedId}"
