@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,7 +22,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import dk.betterlectio.android.core.lectio.auth.AuthSessionInstaller
 import dk.betterlectio.android.core.analytics.AppAnalytics
@@ -36,9 +40,12 @@ import dk.betterlectio.android.feature.settings.AppearanceMode
 import dk.betterlectio.android.feature.settings.SettingsStore
 import dk.betterlectio.android.ui.feedback.FeedbackHost
 import dk.betterlectio.android.ui.navigation.BetterLectioRoot
+import dk.betterlectio.android.ui.session.SessionUxHost
+import dk.betterlectio.android.ui.session.SessionUxViewModel
 import dk.betterlectio.android.ui.theme.BetterLectioTheme
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * [AppCompatActivity] (not ComponentActivity) so per-app language works on API 29–32
@@ -71,6 +78,9 @@ class MainActivity : AppCompatActivity() {
     @Inject
     lateinit var pendingScheduleDate: PendingScheduleDate
 
+    /** Resume dialog after a mid-use expiry, day-26 heads-up; activity-scoped. */
+    private val sessionUx: SessionUxViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Must run before super.onCreate — keeps system splash until first Compose frame.
         val splashScreen = installSplashScreen()
@@ -99,6 +109,11 @@ class MainActivity : AppCompatActivity() {
             AuthState.Loading -> Unit
         }
         if (!BuildConfig.ADMIN_BUILD) NotificationDiffWorker.enqueue(applicationContext)
+        // Created after restore(): a cold start without a session is not a mid-use expiry.
+        applyDebugSessionExtras(sessionUx, intent)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) { sessionUx.watchLifetimePrompt() }
+        }
         enableEdgeToEdge()
         setContent {
             val appearance by settingsStore.appearance.collectAsStateWithLifecycle()
@@ -152,13 +167,17 @@ class MainActivity : AppCompatActivity() {
             BetterLectioTheme(darkTheme = dark) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     FeedbackHost {
-                        BetterLectioRoot(
-                            sessionController = sessionController,
-                            notificationDestination = requestedDestination,
-                            onNotificationDestinationConsumed = {
-                                notificationDestination.value = null
-                            },
-                        )
+                        // Mid-use expiry: keeps the screens and shows the resume dialog over
+                        // them; also hosts the day-26 card (it wins over any other card).
+                        SessionUxHost(sessionUx, onLeaveApp = { moveTaskToBack(true) }) {
+                            BetterLectioRoot(
+                                sessionController = sessionController,
+                                notificationDestination = requestedDestination,
+                                onNotificationDestinationConsumed = {
+                                    notificationDestination.value = null
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -177,6 +196,7 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
         notificationDestination.value = intent.notificationDestination()
         offerScheduleDate(intent)
+        applyDebugSessionExtras(sessionUx, intent)
     }
 
     private fun offerScheduleDate(intent: Intent) {
@@ -186,4 +206,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun Intent.notificationDestination(): String? =
         getStringExtra(NotificationDiffWorker.EXTRA_DESTINATION)
+
+    private companion object {
+        /** Debug builds: fake the session age for the day-26 card (`--ei debug_session_age_days 27`). */
+        const val EXTRA_DEBUG_SESSION_AGE_DAYS = "debug_session_age_days"
+
+        /** Debug builds: show the resume dialog for a loss kind (`--es debug_session_loss inactive`). */
+        const val EXTRA_DEBUG_SESSION_LOSS = "debug_session_loss"
+
+        fun applyDebugSessionExtras(viewModel: SessionUxViewModel, intent: Intent?) {
+            if (!BuildConfig.DEBUG || intent == null) return
+            val age = intent.getIntExtra(EXTRA_DEBUG_SESSION_AGE_DAYS, -1).takeIf { it >= 0 }
+            val loss = intent.getStringExtra(EXTRA_DEBUG_SESSION_LOSS)
+            if (age == null && loss == null) return
+            viewModel.applyDebugOverrides(sessionAgeDays = age, lossKind = loss)
+            // One-shot: a recreate must not replay it.
+            intent.removeExtra(EXTRA_DEBUG_SESSION_AGE_DAYS)
+            intent.removeExtra(EXTRA_DEBUG_SESSION_LOSS)
+        }
+    }
 }

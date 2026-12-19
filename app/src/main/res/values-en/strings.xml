@@ -18,8 +18,8 @@
     <string name="login_demo">Try demo</string>
     <string name="login_resume_title">Sign in again</string>
     <string name="login_resume_subtitle">Continue with MitID at your school.</string>
-    <string name="login_resume_session_expired_title">Your session has expired</string>
-    <string name="login_resume_session_expired_subtitle">Sign in with MitID to continue.</string>
+    <string name="login_resume_session_expired_title">Lectio signed you out</string>
+    <string name="login_resume_session_expired_subtitle">It wasn\'t anything you did. Sign in with MitID to continue.</string>
     <string name="login_resume_cta">Sign in again, %1$s</string>
     <string name="login_choose_other_school">Choose another school</string>
     <string name="settings_sync_subjects">Sync subject colors (Supabase)</string>
@@ -692,4 +692,16 @@
     <string name="login_schools_offline_hint">We need internet to load the schools. You can try the demo in the meantime.</string>
     <string name="login_schools_error_title">Couldn\'t load the schools</string>
     <string name="login_schools_error_hint">Try again in a moment. You can try the demo in the meantime.</string>
+    <!-- Session UX: why Lectio logged you out, day-26 heads-up, resume dialog -->
+    <string name="login_resume_inactive_title">You\'ve been signed out</string>
+    <string name="login_resume_inactive_subtitle">You haven\'t used the app for over a week, so Lectio signed you out. Sign in with MitID again.</string>
+    <string name="login_resume_lifetime_title">Time to sign in again</string>
+    <string name="login_resume_lifetime_subtitle">Lectio signs everyone out after about a month. Sign in with MitID again and you\'re all set.</string>
+    <string name="session_lifetime_title_days">Lectio will sign you out in about %1$d days</string>
+    <string name="session_lifetime_title_soon">Lectio will sign you out soon</string>
+    <string name="session_lifetime_body">Sign in again now so it doesn\'t happen in the middle of a class.</string>
+    <string name="session_lifetime_login_now">Sign in now</string>
+    <string name="session_lifetime_later">Later</string>
+    <string name="session_resume_login_again">Sign in again</string>
+    <string name="session_resume_kept_hint">Whatever you were doing will be waiting for you once you\'re signed in again.</string>
 </resources>

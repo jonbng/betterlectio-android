@@ -59,7 +59,13 @@ class AuthSessionInstaller @Inject constructor(
     private val sessionEvents: SessionEvents,
 ) {
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val finalizer = LoginSessionFinalizer(engine, credentialStore, sessionController, webViewCookieExtractor)
+    private val finalizer = LoginSessionFinalizer(
+        engine,
+        credentialStore,
+        sessionController,
+        webViewCookieExtractor,
+        invalidateInFlight = { sessionEvents.bumpSessionGeneration() },
+    )
 
     /**
      * Use after WebView finished forside/unilogin callback — reads cookies from CookieManager.
@@ -67,14 +73,22 @@ class AuthSessionInstaller @Inject constructor(
      * @param callbackUrl final WebView URL (UniLogin integration or forside). When this is the
      * UniLogin integration callback, we re-request it over HTTP (Flutter `uniloginLogin`) so
      * Lectio can finish minting session cookies even if WebView jar was incomplete.
+     * @param inPlace set when the app's screens stay on screen during this login.
      */
     suspend fun completeLoginFromWebView(
         school: School,
         callbackUrl: String? = null,
+        inPlace: InPlaceLogin? = null,
     ): AppResult<Student> {
         return when (val extracted = webViewCookieExtractor.extractFromCookieManager(school.id.toString())) {
             is AppResult.Failure -> extracted
-            is AppResult.Success -> completeLogin(extracted.data, school, callbackUrl)
+            is AppResult.Success -> completeLogin(
+                extracted.data,
+                school,
+                callbackUrl,
+                expectedStudentId = inPlace?.takeIf { it.requireSameStudent }?.studentId,
+                inPlace = inPlace,
+            )
         }
     }
 
@@ -93,6 +107,7 @@ class AuthSessionInstaller @Inject constructor(
         callbackUrl: String? = null,
         expectedStudentId: String? = null,
         authPlatform: String = "android",
+        inPlace: InPlaceLogin? = null,
     ): AppResult<Student> {
         var latestCreds = credentials.seededIsLoggedIn()
         val skemaUrl = LectioUrls.buildUrl(school.id, "SkemaNy.aspx")
@@ -127,6 +142,7 @@ class AuthSessionInstaller @Inject constructor(
                             credentials = latestCreds,
                             expectedStudentId = expectedStudentId,
                             authPlatform = authPlatform,
+                            inPlace = inPlace,
                         )
                     }
                 }
@@ -233,6 +249,7 @@ class AuthSessionInstaller @Inject constructor(
                 credentials = latestCreds,
                 expectedStudentId = expectedStudentId,
                 authPlatform = authPlatform,
+                inPlace = inPlace,
             )
         } catch (e: LectioError) {
             Timber.w(e, "Login validation failed")
@@ -251,6 +268,7 @@ class AuthSessionInstaller @Inject constructor(
         credentials: LectioCredentials,
         expectedStudentId: String?,
         authPlatform: String,
+        inPlace: InPlaceLogin? = null,
     ): AppResult<Student> {
         if (expectedStudentId != null && personId != expectedStudentId) {
             Timber.e("Login identity mismatch expected=%s actual=%s", expectedStudentId, personId)
@@ -274,7 +292,7 @@ class AuthSessionInstaller @Inject constructor(
             AppAnalytics.identify(student)
             PostHog.capture(
                 event = AppAnalytics.Event.AUTH_LOGIN_COMPLETED,
-                properties = mapOf("login_method" to "mitid"),
+                properties = InPlaceLogin.completedProperties(inPlace, personId),
             )
         }
 
@@ -495,11 +513,18 @@ internal class LoginSessionFinalizer(
     private val sessionController: SessionController,
     private val webViewCookies: WebViewCookieExtractor,
     private val forsideUrl: (Int) -> HttpUrl = LectioUrls::forsideUrl,
+    /** Bumps the session generation: requests of the session being replaced never send or persist. */
+    private val invalidateInFlight: () -> Unit = {},
 ) {
     suspend fun finalize(student: Student, credentials: LectioCredentials): LectioCredentials {
         val personId = student.studentId
         // Persist under real student id, then one more request so rotations bind to that id.
         credentialStore.saveCredentials(credentials, personId)
+        // A re-login while the old login is installed (lifetime prompt): a request of the old
+        // login still on its way must not write its cookies over the new ones, and queued ones
+        // must not send the old key. After the save, so a late write can only leave a valid
+        // key of the old chain, never a consumed one.
+        invalidateInFlight()
         val confirm = engine.execute(
             LectioRequest(
                 url = forsideUrl(student.gymId),
