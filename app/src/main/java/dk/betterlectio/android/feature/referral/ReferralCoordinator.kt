@@ -29,6 +29,14 @@ class ReferralCoordinator @Inject constructor(
     private val _cachedStats = MutableStateFlow<ReferralStats?>(null)
     val cachedStats: StateFlow<ReferralStats?> = _cachedStats.asStateFlow()
 
+    /** Other prompts that own the screen today (for example "Nyt i BetterLectio"). */
+    private val blockers = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** While any source blocks, the share nudge is not offered (and no impression is used). */
+    fun setExternalPromptBlocking(source: String, blocking: Boolean) {
+        if (blocking) blockers.add(source) else blockers.remove(source)
+    }
+
     /**
      * Call after Supabase session is ready (login or cold start). At-most-once per student.
      */
@@ -87,6 +95,7 @@ class ReferralCoordinator @Inject constructor(
         if (BuildConfig.ADMIN_BUILD) return
         if (student.isDemo) return
         store.recordSuccessfulUse(student.studentId)
+        if (blockers.isNotEmpty()) return
         if (!store.canShowNudge(student.studentId)) return
         val stats = refreshStats(student.studentId) ?: return
         if (referralUnlockProgress(stats.conversions).unlocked) {

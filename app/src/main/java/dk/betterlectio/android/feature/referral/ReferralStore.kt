@@ -37,6 +37,10 @@ class ReferralStore @Inject constructor(
             nowMillis = nowMillis,
         )
 
+    /** When the share nudge last showed for [studentId]; null if never (read-only). */
+    fun lastNudgeShownAtMillis(studentId: String): Long? =
+        prefs.getLong(nudgeLastShownKey(studentId), 0L).takeIf { it > 0L }
+
     fun recordNudgeImpression(studentId: String, nowMillis: Long = System.currentTimeMillis()) {
         prefs.edit {
             putInt(

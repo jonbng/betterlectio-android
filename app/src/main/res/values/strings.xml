@@ -807,4 +807,16 @@
     <string name="notif_back_on_schedule_body">Timen er ikke aflyst længere</string>
     <string name="notif_homework_added_one">Ny lektie til %1$s: %2$s</string>
     <string name="notif_homework_added_many">Nye lektier til %1$s: %2$s</string>
+    <string name="notif_permission_card_title">Få besked, når en time bliver aflyst eller flyttet</string>
+    <string name="notif_permission_card_body">Vi siger kun noget, når der sker noget nyt. Du kan altid slå det fra igen.</string>
+    <string name="notif_permission_card_enable">Slå til</string>
+    <string name="notif_permission_card_not_now">Ikke nu</string>
+    <string name="notif_permission_settings_hint">Slå notifikationer til for BetterLectio her</string>
+    <string name="whats_new_title">Nyt i BetterLectio</string>
+    <string name="whats_new_version">Version %1$s</string>
+    <string name="whats_new_version_dated">Version %1$s · %2$s</string>
+    <string name="whats_new_ok">Fedt!</string>
+    <string name="whats_new_see_all">Se alle ændringer</string>
+    <string name="whats_new_see_less">Vis kun det nye</string>
+    <string name="whats_new_all_title">Alle ændringer</string>
 </resources>

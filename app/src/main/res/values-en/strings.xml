@@ -809,4 +809,16 @@
     <string name="notif_back_on_schedule_body">The lesson is no longer cancelled</string>
     <string name="notif_homework_added_one">New homework for %1$s: %2$s</string>
     <string name="notif_homework_added_many">New homework for %1$s: %2$s</string>
+    <string name="notif_permission_card_title">Get notified when a lesson is cancelled or moved</string>
+    <string name="notif_permission_card_body">We only speak up when something new happens. You can turn it off again any time.</string>
+    <string name="notif_permission_card_enable">Turn on</string>
+    <string name="notif_permission_card_not_now">Not now</string>
+    <string name="notif_permission_settings_hint">Turn on notifications for BetterLectio here</string>
+    <string name="whats_new_title">New in BetterLectio</string>
+    <string name="whats_new_version">Version %1$s</string>
+    <string name="whats_new_version_dated">Version %1$s · %2$s</string>
+    <string name="whats_new_ok">Nice!</string>
+    <string name="whats_new_see_all">See all changes</string>
+    <string name="whats_new_see_less">Show only what\'s new</string>
+    <string name="whats_new_all_title">All changes</string>
 </resources>
