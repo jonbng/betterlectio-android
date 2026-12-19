@@ -129,6 +129,9 @@ class AssignmentsViewModel @Inject constructor(
         }
     }
 
+    /** ElevAflevering.aspx for this assignment, opened in the browser (null in demo). */
+    fun lectioUrl(item: AssignmentItem): String? = repository.lectioWebUrl(item)
+
     fun closeDetail() {
         detailJob?.cancel()
         detailJob = null

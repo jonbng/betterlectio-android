@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -20,9 +22,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.Assignment
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,10 +47,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +75,8 @@ import dk.betterlectio.android.ui.components.ErrorBox
 import dk.betterlectio.android.ui.components.ListSkeleton
 import dk.betterlectio.android.ui.components.StatusChip
 import dk.betterlectio.android.ui.components.isDueUrgent
+import dk.betterlectio.android.ui.components.openInSystemBrowser
+import kotlinx.coroutines.launch
 import dk.betterlectio.android.ui.components.relativeDueLabel
 import java.time.LocalDate
 import java.time.temporal.WeekFields
@@ -96,6 +105,7 @@ fun AssignmentsScreen(
             Box(Modifier.fillMaxHeight(0.92f)) {
                 AssignmentDetailPane(
                     detail = detail,
+                    lectioUrl = remember(detail.item.id) { viewModel.lectioUrl(detail.item) },
                     onBack = viewModel::closeDetail,
                 )
             }
@@ -326,9 +336,13 @@ private fun AssignmentCard(item: AssignmentItem, onClick: () -> Unit) {
 @Composable
 private fun AssignmentDetailPane(
     detail: AssignmentDetail,
+    lectioUrl: String?,
     onBack: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val openFailedLabel = stringResource(R.string.message_open_in_lectio_failed)
     val statusColor = when {
         detail.item.status.contains("mangler", ignoreCase = true) ||
             detail.item.status.contains("afventer", ignoreCase = true) ||
@@ -463,6 +477,55 @@ private fun AssignmentDetailPane(
                     label = stringResource(R.string.label_awaits),
                     value = detail.item.awaits.ifBlank { "–" },
                     modifier = Modifier.weight(1.35f),
+                )
+            }
+            if (lectioUrl != null) {
+                // Handing in happens on Lectio, in the browser's own login (never the app's
+                // cookies, so the app's autologin key is not rotated behind its back).
+                val submitted = detail.completed ||
+                    detail.item.status.contains("afleveret", ignoreCase = true) ||
+                    detail.item.status.contains("afsluttet", ignoreCase = true)
+                val openLectio = {
+                    if (!openInSystemBrowser(context, lectioUrl)) {
+                        scope.launch { snackbarHostState.showSnackbar(openFailedLabel) }
+                    }
+                }
+                if (submitted) {
+                    OutlinedButton(
+                        onClick = { openLectio() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.assignment_open_in_lectio))
+                    }
+                } else {
+                    Button(
+                        onClick = { openLectio() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.assignment_submit_in_lectio))
+                    }
+                }
+                Text(
+                    stringResource(R.string.assignment_lectio_browser_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp),
                 )
             }
             if (detail.responsible.isNotBlank() || detail.grading.isNotBlank()) {

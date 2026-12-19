@@ -44,6 +44,16 @@ class AssignmentRepository @Inject constructor(
         }
     }
 
+    /**
+     * The assignment's hand-in page on Lectio, for "Aflever i Lectio" in the system browser.
+     * Null in demo or when the id is not a real exercise id.
+     */
+    fun lectioWebUrl(item: AssignmentItem): String? {
+        val student = session.currentStudent ?: return null
+        if (student.isDemo) return null
+        return LectioUrls.assignmentWebUrl(student.gymId, student.studentId, item.id)
+    }
+
     fun cacheFreshness(): CacheFreshness {
         val student = session.currentStudent ?: return CacheFreshness.MISSING
         if (student.isDemo) return CacheFreshness.FRESH
