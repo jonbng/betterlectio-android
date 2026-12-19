@@ -526,7 +526,7 @@ class MoreViewModel @Inject constructor(
                 is AppResult.Failure -> {
                     PostHog.capture(
                         event = "absence_cause_update_failed",
-                        properties = mapOf("failure_code" to res.error::class.simpleName.orEmpty()),
+                        properties = mapOf("failure_code" to res.error.code),
                     )
                     if (res.error is AppError.WriteOutcomeUnknown) {
                         _state.update {
