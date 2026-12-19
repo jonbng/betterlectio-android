@@ -65,6 +65,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Feedback
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PushPin
@@ -134,6 +135,7 @@ import dk.betterlectio.android.core.i18n.asString
 import dk.betterlectio.android.core.i18n.lenientStringResource
 import dk.betterlectio.android.feature.absence.AbsenceChartSeries
 import dk.betterlectio.android.feature.absence.AbsenceOverview
+import dk.betterlectio.android.feature.absence.AbsenceOverviewState
 import dk.betterlectio.android.feature.absence.AbsencePresentation
 import dk.betterlectio.android.feature.absence.AbsenceRegistration
 import dk.betterlectio.android.feature.absence.AbsenceSummary
@@ -2935,6 +2937,16 @@ private fun AbsenceOverviewTab(
     displaySubject: (String) -> String,
     modifier: Modifier = Modifier,
 ) {
+    // A page we could not read is an error, never "0 %" (radar F3).
+    if (overview != null && AbsencePresentation.overviewState(overview) == AbsenceOverviewState.PARSE_MISS) {
+        EmptyBox(
+            text = stringResource(R.string.absence_parse_miss_title),
+            description = stringResource(R.string.absence_parse_miss_hint),
+            icon = Icons.Outlined.ErrorOutline,
+            modifier = modifier,
+        )
+        return
+    }
     val dual = overview?.let { AbsenceSummary.dual(it) }
     val warning = overview?.let { AbsencePresentation.warningFromOverview(it) }
     val bars = AbsenceChartSeries.fromTeams(overview?.teams.orEmpty()).map { bar ->
@@ -2955,9 +2967,9 @@ private fun AbsenceOverviewTab(
     val assessedModules = totals?.regular?.assessedAmount?.current
     val writtenAssessedAmount = totals?.written?.assessedAmount?.current
 
-    fun percentLabel(value: Double?): String = value?.let { "%.1f%%".format(it * 100) } ?: "—"
+    fun percentLabel(value: Double?): String = AbsencePresentation.percentLabel(value)
     fun amountLabel(value: Double?, suffix: String): String =
-        value?.let { "%.1f".format(it).trimEnd('0').trimEnd('.') + suffix } ?: "—"
+        value?.let { "%.1f".format(it).trimEnd('0').trimEnd('.') + suffix } ?: AbsencePresentation.MISSING
 
     LazyColumn(modifier = modifier) {
         item {
@@ -2970,7 +2982,7 @@ private fun AbsenceOverviewTab(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     AbsenceRing(
-                        fraction = dual?.regularFraction ?: regularAssessed ?: 0.0,
+                        fraction = dual?.regularFraction ?: regularAssessed,
                         size = 80.dp,
                         useSummaryBands = true,
                         oneDecimal = true,
@@ -2984,7 +2996,7 @@ private fun AbsenceOverviewTab(
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     AbsenceRing(
-                        fraction = dual?.writtenFraction ?: writtenAssessed ?: 0.0,
+                        fraction = dual?.writtenFraction ?: writtenAssessed,
                         size = 80.dp,
                         useSummaryBands = true,
                         oneDecimal = true,
@@ -3084,15 +3096,16 @@ private fun AbsenceOverviewTab(
                     AppListSecondary(
                         stringResource(
                             R.string.absence_period_assessed,
-                            "%.1f".format(row.regularCurrentPercent * 100),
-                            "%.1f".format(row.regularFinalPercent * 100),
+                            AbsencePresentation.percentLabel(row.regularCurrentPercent),
+                            AbsencePresentation.percentLabel(row.regularFinalPercent),
                         ),
                     )
-                    if (row.assignmentFinalDisplayPercent > 0) {
+                    val writtenShare = row.assignmentFinalDisplayPercent
+                    if (writtenShare != null && writtenShare > 0) {
                         AppListMeta(
                             stringResource(
                                 R.string.absence_assignments_pct,
-                                "%.1f".format(row.assignmentFinalDisplayPercent * 100),
+                                AbsencePresentation.percentLabel(writtenShare),
                             ),
                         )
                     }
@@ -3233,7 +3246,7 @@ private fun AbsenceRegistrationRow(
 ) {
     val hold = reg.team.ifBlank { reg.activityTitle }
     val subjectName = displaySubject(hold)
-    val fraction = reg.percent ?: 0.0
+    val fraction = reg.percent
     val missingLabel = stringResource(R.string.absence_missing_label)
     val causeLine = buildString {
         if (reg.missingCause || reg.cause.isBlank()) {

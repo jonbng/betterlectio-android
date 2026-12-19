@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -17,15 +18,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dk.betterlectio.android.feature.absence.AbsencePresentation
 
 /**
  * Percentage circle — iOS AbsenceView / Flutter absence_percentage_circle.
- * @param fraction 0.0–1.0 absence rate
+ * @param fraction 0.0–1.0 absence rate; null (Lectio didn't show it, or it couldn't be
+ *   read) draws an empty neutral ring with "—", never 0 %.
  * @param approved when true, shows a green check (iOS godskrevet indicator)
  */
 @Composable
 fun AbsenceRing(
-    fraction: Double,
+    fraction: Double?,
     modifier: Modifier = Modifier,
     size: Dp = 56.dp,
     trackColor: Color = Color.Unspecified,
@@ -35,9 +38,10 @@ fun AbsenceRing(
     /** One decimal like iOS "%.1f%%"; false uses whole percent for compact entry rings. */
     oneDecimal: Boolean = true,
 ) {
-    val pct = (fraction * 100).coerceIn(0.0, 100.0)
+    val pct = fraction?.let { (it * 100).coerceIn(0.0, 100.0) }
     val color = when {
         approved -> Color(0xFF2E7D32)
+        pct == null -> MaterialTheme.colorScheme.onSurfaceVariant
         useSummaryBands -> summaryBandColor(pct)
         else -> entryBandColor(pct)
     }
@@ -55,7 +59,7 @@ fun AbsenceRing(
             drawArc(
                 color = color,
                 startAngle = -90f,
-                sweepAngle = (360f * fraction.toFloat()).coerceIn(0f, 360f),
+                sweepAngle = (360f * (fraction ?: 0.0).toFloat()).coerceIn(0f, 360f),
                 useCenter = false,
                 style = stroke,
             )
@@ -68,7 +72,11 @@ fun AbsenceRing(
                 modifier = Modifier.size(size * 0.38f),
             )
         } else {
-            val label = if (oneDecimal) "%.1f%%".format(pct) else "%.0f%%".format(pct)
+            val label = when {
+                pct == null -> AbsencePresentation.MISSING
+                oneDecimal -> "%.1f%%".format(pct)
+                else -> "%.0f%%".format(pct)
+            }
             Text(
                 label,
                 fontSize = if (size < 50.dp) 10.sp else 12.sp,

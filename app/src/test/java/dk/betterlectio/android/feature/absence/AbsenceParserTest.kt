@@ -8,18 +8,16 @@ import org.junit.Test
 
 class AbsenceParserTest {
     @Test
-    fun parses_registration_rows_fallback_table() {
+    fun ignores_tables_that_are_not_lectios_cause_tables() {
+        // Before radar F3 any <table> was parsed as registrations; a lookalike
+        // table must not turn into plausible garbage.
         val html = """
-            <table>
+            <table id="s_m_Content_Content_SomeAbsenceTable">
               <tr><th>Dato</th><th>Hold</th><th>Årsag</th><th>Status</th></tr>
               <tr><td>01/07-2026</td><td>Fy B</td><td>Syg</td><td>Godkendt</td></tr>
             </table>
         """.trimIndent()
-        val regs = AbsenceParser.parseRegistrations(html)
-        assertEquals(1, regs.size)
-        assertEquals("Fy B", regs[0].team)
-        assertEquals("Syg", regs[0].cause)
-        assertTrue(regs[0].status.contains("Godkendt"))
+        assertTrue(AbsenceParser.parseRegistrations(html).isEmpty())
     }
 
     @Test
@@ -104,7 +102,7 @@ note her</td>
         assertEquals(1, teams.size)
         assertEquals("Ma A", teams[0].team)
         assertEquals("HE123", teams[0].teamId)
-        assertEquals(0.05, teams[0].regularCurrentPercent, 0.001)
+        assertEquals(0.05, teams[0].regularCurrentPercent!!, 0.001)
     }
 
     @Test
@@ -122,11 +120,11 @@ note her</td>
         val teams = AbsenceParser.parseOverview(html)
         val summary = AbsenceParser.parseSummaryPercents(html)
         assertEquals(1, teams.size)
-        assertEquals(0.111, teams[0].regularCurrentPercent, 0.001)
-        assertEquals(0.091, teams[0].regularFinalPercent, 0.001)
-        assertEquals(1.0, teams[0].regularCurrentModules.current, 0.001)
-        assertEquals(9.0, teams[0].regularCurrentModules.total, 0.001)
-        assertEquals(11.0, teams[0].regularFinalModules.total, 0.001)
+        assertEquals(0.111, teams[0].regularCurrentPercent!!, 0.001)
+        assertEquals(0.091, teams[0].regularFinalPercent!!, 0.001)
+        assertEquals(1.0, teams[0].regularCurrentModules!!.current, 0.001)
+        assertEquals(9.0, teams[0].regularCurrentModules!!.total, 0.001)
+        assertEquals(11.0, teams[0].regularFinalModules!!.total, 0.001)
         assertEquals(0.08, summary.first!!, 0.001)
         assertEquals(0.0, summary.second!!, 0.001)
     }
@@ -160,8 +158,8 @@ note her</td>
 
         val team = AbsenceParser.parseOverview(html).single()
         val totals = AbsenceParser.parseTotals(html)
-        assertEquals(0.25, team.regularCurrentPercent, 0.001)
-        assertEquals(0.083, team.regularFinalPercent, 0.001)
+        assertEquals(0.25, team.regularCurrentPercent!!, 0.001)
+        assertEquals(0.083, team.regularFinalPercent!!, 0.001)
         assertEquals(0.017, team.regularYearPercent!!, 0.001)
         assertEquals(0.14, totals.regular.periodPercent!!, 0.001)
         assertEquals(0.115, totals.regular.assessedPercent!!, 0.001)
@@ -202,23 +200,26 @@ note her</td>
 
         val ma = teams[0]
         assertEquals("HE123", ma.teamId)
-        assertEquals(0.25, ma.regularCurrentPercent, 0.001)
-        assertEquals(0.10, ma.regularFinalPercent, 0.001)
-        assertEquals(0.05, ma.assignmentFinalPercent, 0.001)
-        assertEquals(1.0, ma.assignmentFinalTime.current, 0.001)
-        assertEquals(20.0, ma.assignmentFinalTime.total, 0.001)
-        assertEquals(0.125, ma.assignmentCurrentPercent, 0.001)
-        assertEquals(8.0, ma.assignmentCurrentTime.total, 0.001)
+        assertEquals(0.25, ma.regularCurrentPercent!!, 0.001)
+        assertEquals(0.10, ma.regularFinalPercent!!, 0.001)
+        assertEquals(0.05, ma.assignmentFinalPercent!!, 0.001)
+        assertEquals(1.0, ma.assignmentFinalTime!!.current, 0.001)
+        assertEquals(20.0, ma.assignmentFinalTime!!.total, 0.001)
+        assertEquals(0.125, ma.assignmentCurrentPercent!!, 0.001)
+        assertEquals(8.0, ma.assignmentCurrentTime!!.total, 0.001)
 
         // No tooltip: the lone written fraction is "Opgjort", not "Periode".
         val fy = teams[1]
-        assertEquals(0.0, fy.regularFinalPercent, 0.001)
-        assertEquals(6.0, fy.regularCurrentModules.total, 0.001)
-        assertEquals(12.0, fy.assignmentFinalTime.total, 0.001)
-        // Lectio shows no written %: the parser leaves it missing, display derives it.
-        assertEquals(0.0, fy.assignmentFinalPercent, 0.001)
-        assertEquals(0.25, fy.assignmentFinalDisplayPercent, 0.001)
-        assertEquals(0.0, fy.assignmentCurrentTime.total, 0.001)
+        assertEquals(0.0, fy.regularFinalPercent!!, 0.001)
+        assertEquals(6.0, fy.regularCurrentModules!!.total, 0.001)
+        assertEquals(12.0, fy.assignmentFinalTime!!.total, 0.001)
+        // Lectio shows no written %: the parser leaves it missing (null, not 0), display derives it.
+        assertNull(fy.assignmentFinalPercent)
+        assertEquals(0.25, fy.assignmentFinalDisplayPercent!!, 0.001)
+        assertNull(fy.assignmentCurrentTime)
+        assertNull(fy.assignmentCurrentPercent)
+        // Without tooltips the Periode % is not on the page either.
+        assertNull(fy.regularCurrentPercent)
 
         val totals = AbsenceParser.parseTotals(html)
         assertEquals(0.10, totals.regular.periodPercent!!, 0.001)
@@ -253,14 +254,18 @@ For året: 11,7%  7/60">21,2%</span></td>
 
         val row = AbsenceParser.parseOverview(html).single()
         assertEquals("HE789", row.teamId)
-        assertEquals(0.212, row.regularFinalPercent, 0.001)
-        assertEquals(7.0, row.regularFinalModules.current, 0.001)
-        assertEquals(33.0, row.regularFinalModules.total, 0.001)
-        assertEquals(0.0, row.regularCurrentPercent, 0.001)
+        assertEquals(0.212, row.regularFinalPercent!!, 0.001)
+        assertEquals(7.0, row.regularFinalModules!!.current, 0.001)
+        assertEquals(33.0, row.regularFinalModules!!.total, 0.001)
+        // The tooltip really says "Periode: 0,0%  0/0": a read 0, not a missing value.
+        assertEquals(0.0, row.regularCurrentPercent!!, 0.001)
+        assertEquals(AbsenceFraction(0.0, 0.0), row.regularCurrentModules)
         assertEquals(0.117, row.regularYearPercent!!, 0.001)
         assertEquals(60.0, row.regularYearModules!!.total, 0.001)
-        assertEquals(0.0, row.assignmentFinalPercent, 0.001)
-        assertEquals(0.0, row.assignmentFinalTime.total, 0.001)
+        // The written cell is empty and has no tooltip: unknown, not 0 %.
+        assertNull(row.assignmentFinalPercent)
+        assertNull(row.assignmentFinalTime)
+        assertNull(row.assignmentFinalDisplayPercent)
     }
 
     @Test
@@ -277,15 +282,15 @@ For året: 11,7%  7/60">21,2%</span></td>
 
         val row = AbsenceParser.parseOverview(html).single()
         // Periode: only the visible fraction; the Opgjort % must not leak into it.
-        assertEquals(0.0, row.regularCurrentPercent, 0.001)
-        assertEquals(1.0, row.regularCurrentModules.current, 0.001)
-        assertEquals(8.0, row.regularCurrentModules.total, 0.001)
+        assertNull(row.regularCurrentPercent)
+        assertEquals(1.0, row.regularCurrentModules!!.current, 0.001)
+        assertEquals(8.0, row.regularCurrentModules!!.total, 0.001)
         // Opgjort: only the visible %; the Periode fraction must not leak into it.
-        assertEquals(0.029, row.regularFinalPercent, 0.001)
-        assertEquals(0.0, row.regularFinalModules.total, 0.001)
-        assertEquals(1.5, row.assignmentFinalTime.current, 0.001)
-        assertEquals(15.0, row.assignmentFinalTime.total, 0.001)
-        assertEquals(0.0, row.assignmentCurrentTime.total, 0.001)
+        assertEquals(0.029, row.regularFinalPercent!!, 0.001)
+        assertNull(row.regularFinalModules)
+        assertEquals(1.5, row.assignmentFinalTime!!.current, 0.001)
+        assertEquals(15.0, row.assignmentFinalTime!!.total, 0.001)
+        assertNull(row.assignmentCurrentTime)
         assertNull(row.regularYearPercent)
     }
 

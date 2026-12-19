@@ -14,12 +14,20 @@ import java.time.LocalDateTime
  * with activity details from schedule-brick tooltips (iOS StudentParser).
  */
 object AbsenceParser {
+    /**
+     * Lectio's hold table: the exact id, or an id ending in it (24.031 nests it in
+     * `ElevUpdatePanel_FravaerOversigt_`). There is deliberately no broader
+     * fallback: a lookalike table (any id containing "Absence") parses into
+     * plausible garbage, which is worse than an honest parse miss.
+     */
+    private fun holdTable(doc: org.jsoup.nodes.Document): Element? =
+        doc.getElementById("s_m_Content_Content_SFTabStudentAbsenceDataTable")
+            ?.takeIf { it.tagName() == "table" }
+            ?: doc.selectFirst("table[id$=SFTabStudentAbsenceDataTable]")
+
     fun parseOverview(html: String): List<AbsenceTeamRow> {
         val doc = Jsoup.parse(html)
-        val table = doc.getElementById("s_m_Content_Content_SFTabStudentAbsenceDataTable")
-            ?: doc.selectFirst("table[id$=SFTabStudentAbsenceDataTable]")
-            ?: doc.selectFirst("table[id*=Absence]")
-            ?: return emptyList()
+        val table = holdTable(doc) ?: return emptyList()
         val layout = OverviewLayout.of(table)
         return table.select("tr").mapNotNull { row ->
             if (row.select("th").isNotEmpty()) return@mapNotNull null
@@ -41,11 +49,11 @@ object AbsenceParser {
         val legacyRegular = percent(doc.getElementById("s_m_Content_Content_FremmoedeFravaer")?.text())
         val legacyWritten = percent(doc.getElementById("s_m_Content_Content_SkriftligFravaer")?.text())
 
-        val table = doc.selectFirst("table[id$=SFTabStudentAbsenceDataTable]")
-            ?: doc.selectFirst("table[id*=Absence]")
+        val table = holdTable(doc)
         var totals = AbsenceTotals(
             regular = AbsenceMetricTotals(assessedPercent = legacyRegular),
             written = AbsenceMetricTotals(assessedPercent = legacyWritten),
+            holdTableFound = table != null,
         )
         if (table != null) {
             val layout = OverviewLayout.of(table)
@@ -54,11 +62,11 @@ object AbsenceParser {
             }
             val row = totalRow?.let { parseTeamRow(it, layout) }
             if (row != null) {
-                totals = AbsenceTotals(
+                totals = totals.copy(
                     regular = AbsenceMetricTotals(
                         periodPercent = row.regularCurrentPercent,
                         periodAmount = row.regularCurrentModules,
-                        assessedPercent = row.regularFinalPercent,
+                        assessedPercent = row.regularFinalPercent ?: legacyRegular,
                         assessedAmount = row.regularFinalModules,
                         yearPercent = row.regularYearPercent,
                         yearAmount = row.regularYearModules,
@@ -66,7 +74,7 @@ object AbsenceParser {
                     written = AbsenceMetricTotals(
                         periodPercent = row.assignmentCurrentPercent,
                         periodAmount = row.assignmentCurrentTime,
-                        assessedPercent = row.assignmentFinalPercent,
+                        assessedPercent = row.assignmentFinalPercent ?: legacyWritten,
                         assessedAmount = row.assignmentFinalTime,
                         yearPercent = row.assignmentYearPercent,
                         yearAmount = row.assignmentYearTime,
@@ -136,12 +144,13 @@ object AbsenceParser {
     private val FULL_PERCENT = Regex("""\d+(?:[,.]\d+)?\s*%""")
     private val FULL_FRACTION = Regex("""\d+(?:[,.]\d+)?\s*/\s*\d+(?:[,.]\d+)?""")
 
-    private fun parseFraction(raw: String): AbsenceFraction {
-        val parts = raw.replace(",", ".").split("/").map { it.trim() }
-        return AbsenceFraction(
-            current = parts.getOrNull(0)?.toDoubleOrNull() ?: 0.0,
-            total = parts.getOrNull(1)?.toDoubleOrNull() ?: 0.0,
-        )
+    /** "16,5/144" → 16.5 of 144; null unless both sides are numbers. */
+    private fun parseFraction(raw: String?): AbsenceFraction? {
+        val parts = raw?.replace(",", ".")?.split("/")?.map { it.trim() } ?: return null
+        if (parts.size != 2) return null
+        val current = parts[0].toDoubleOrNull() ?: return null
+        val total = parts[1].toDoubleOrNull() ?: return null
+        return AbsenceFraction(current = current, total = total)
     }
 
     /** First `Opgjort:`/`Periode:`/`For året:` tooltip among the group's cells (own or nested title). */
@@ -220,32 +229,23 @@ object AbsenceParser {
             AspNetForm.queriesFromUrl(href)["holdelementid"]?.let { "HE$it" }
         }
 
-        fun pct(i: Int): Double = percent(cells.getOrNull(i)?.text()).orZero()
+        fun pct(i: Int): Double? = percent(cells.getOrNull(i)?.text())
 
-        fun fraction(raw: String?): AbsenceFraction {
-            val t = raw?.replace(",", ".")?.trim().orEmpty()
-            if (t.isEmpty()) return AbsenceFraction()
-            val parts = t.split("/")
-            return AbsenceFraction(
-                current = parts.getOrNull(0)?.toDoubleOrNull() ?: 0.0,
-                total = parts.getOrNull(1)?.toDoubleOrNull() ?: 0.0,
-            )
-        }
-
-        fun fraction(i: Int): AbsenceFraction = fraction(cells.getOrNull(i)?.text())
+        fun fraction(i: Int): AbsenceFraction? =
+            cells.getOrNull(i)?.text()?.takeIf { FULL_FRACTION.matches(it.trim()) }?.let(::parseFraction)
 
         val values = cells.drop(1).map { it.text().trim() }
         val hasFractions = values.any { it.contains('/') }
         // 24.031: regular fraction, regular %, written fraction, written %.
         // Older layouts contain four percentages, or eight alternating values.
-        val regularCurrentPercent: Double
-        val regularFinalPercent: Double
-        val assignmentCurrentPercent: Double
-        val assignmentFinalPercent: Double
-        val regularCurrentModules: AbsenceFraction
-        val regularFinalModules: AbsenceFraction
-        val assignmentCurrentTime: AbsenceFraction
-        val assignmentFinalTime: AbsenceFraction
+        val regularCurrentPercent: Double?
+        val regularFinalPercent: Double?
+        val assignmentCurrentPercent: Double?
+        val assignmentFinalPercent: Double?
+        val regularCurrentModules: AbsenceFraction?
+        val regularFinalModules: AbsenceFraction?
+        val assignmentCurrentTime: AbsenceFraction?
+        val assignmentFinalTime: AbsenceFraction?
         var regularYearPercent: Double? = null
         var regularYearModules: AbsenceFraction? = null
         var assignmentYearPercent: Double? = null
@@ -264,14 +264,14 @@ object AbsenceParser {
                 dataCells.drop(regularCount).take(writtenCount),
                 layout.subLabels.drop(regularCount).take(writtenCount),
             )
-            regularCurrentPercent = regular.period.percent.orZero()
-            regularCurrentModules = regular.period.amount ?: AbsenceFraction()
-            regularFinalPercent = regular.assessed.percent.orZero()
-            regularFinalModules = regular.assessed.amount ?: AbsenceFraction()
-            assignmentCurrentPercent = written.period.percent.orZero()
-            assignmentCurrentTime = written.period.amount ?: AbsenceFraction()
-            assignmentFinalPercent = written.assessed.percent.orZero()
-            assignmentFinalTime = written.assessed.amount ?: AbsenceFraction()
+            regularCurrentPercent = regular.period.percent
+            regularCurrentModules = regular.period.amount
+            regularFinalPercent = regular.assessed.percent
+            regularFinalModules = regular.assessed.amount
+            assignmentCurrentPercent = written.period.percent
+            assignmentCurrentTime = written.period.amount
+            assignmentFinalPercent = written.assessed.percent
+            assignmentFinalTime = written.assessed.amount
             regularYearPercent = regular.year.percent
             regularYearModules = regular.year.amount
             assignmentYearPercent = written.year.percent
@@ -338,24 +338,8 @@ object AbsenceParser {
             }
         } + missing.filterNot { it.id in registeredIds }
 
-        // Fallback for simplified fixtures / alternate layouts
-        if (out.isEmpty()) {
-            val table = doc.selectFirst("table[id*=Absence], table[id*=fravaer], table[id*=Fravaer], table")
-                ?: return emptyList()
-            return table.select("tr").drop(1).mapIndexedNotNull { i, row ->
-                val cells = desktopCells(row)
-                if (cells.size < 3) return@mapIndexedNotNull null
-                val id = extractRegistrationId(row) ?: "reg-$i"
-                AbsenceRegistration(
-                    id = id,
-                    date = LectioDateUtils.parseLectioDate(cells[0].text())?.toLocalDate(),
-                    team = cells.getOrNull(1)?.text()?.trim().orEmpty(),
-                    cause = cells.getOrNull(2)?.text()?.trim().orEmpty()
-                        .ifBlank { cells.getOrNull(6)?.text()?.trim().orEmpty() },
-                    status = cells.getOrNull(3)?.text()?.trim().orEmpty(),
-                )
-            }
-        }
+        // No fallback to other tables: without Lectio's two cause tables the page
+        // has no registrations we can trust (a lookalike table parses into garbage).
         return AbsencePresentation.sortNewestFirst(out)
     }
 
@@ -586,8 +570,6 @@ object AbsenceParser {
         val match = Regex("""\d+(?:[,.]\d+)?\s*%""").find(raw.orEmpty())?.value ?: return null
         return match.replace("%", "").replace(",", ".").trim().toDoubleOrNull()?.div(100.0)
     }
-
-    private fun Double?.orZero(): Double = this ?: 0.0
 
     private fun desktopCells(row: Element): List<Element> {
         // iOS: td:not(.OnlyMobile) so activity cell (no class) is included
