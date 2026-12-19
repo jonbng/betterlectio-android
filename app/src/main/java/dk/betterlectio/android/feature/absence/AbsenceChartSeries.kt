@@ -15,14 +15,16 @@ data class AbsenceChartBar(
 object AbsenceChartSeries {
     /**
      * One bar per team using regular current absence (Flutter measureFn: regular.currentModules.current).
-     * Sorted descending by absence so the worst teams surface first.
+     * Sorted descending by absence so the worst teams surface first. Holds whose
+     * Opgjort value Lectio didn't show are left out (no bar beats a fake 0 % bar).
      */
     fun fromTeams(teams: List<AbsenceTeamRow>): List<AbsenceChartBar> {
         return teams
-            .map { row ->
+            .mapNotNull { row ->
+                val fraction = row.regularFinalPercent ?: return@mapNotNull null
                 AbsenceChartBar(
                     label = row.team,
-                    fraction = row.regularFinalPercent.coerceIn(0.0, 1.0),
+                    fraction = fraction.coerceIn(0.0, 1.0),
                 )
             }
             .sortedByDescending { it.fraction }

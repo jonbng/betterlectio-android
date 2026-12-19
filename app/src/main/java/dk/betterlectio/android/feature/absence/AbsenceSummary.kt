@@ -2,28 +2,28 @@ package dk.betterlectio.android.feature.absence
 
 /**
  * Dual summary rings for regular vs written absence (iOS AbsenceView hero).
- * Prefers overview totals when present; else averages team current percents.
+ * Prefers Lectio's own totals; else weights the holds' Opgjort fractions.
+ * A value Lectio doesn't show (or the parser can't read) stays null and is
+ * drawn as "—", never as 0 %.
  */
 object AbsenceSummary {
     data class Dual(
-        /** 0.0–1.0 fraction for regular (almindeligt) absence. */
-        val regularFraction: Double,
-        /** 0.0–1.0 fraction for written (skriftligt) absence. */
-        val writtenFraction: Double,
+        /** 0.0–1.0 fraction for regular (almindeligt) absence, null when unknown. */
+        val regularFraction: Double?,
+        /** 0.0–1.0 fraction for written (skriftligt) absence, null when unknown. */
+        val writtenFraction: Double?,
     )
 
     fun dual(overview: AbsenceOverview): Dual {
-        val regular = overview.attendanceAbsencePercent?.let { pctToFraction(it) }
-            ?: weightedOrZero(
-                overview.teams.map { it.regularFinalModules },
-            )
-        val written = overview.writtenAbsencePercent?.let { pctToFraction(it) }
-            ?: weightedOrZero(
-                overview.teams.map { it.assignmentFinalTime },
-            )
+        val regular = (overview.attendanceAbsencePercent ?: overview.totals.regular.assessedPercent)
+            ?.let(::pctToFraction)
+            ?: weighted(overview.teams.map { it.regularFinalModules })
+        val written = (overview.writtenAbsencePercent ?: overview.totals.written.assessedPercent)
+            ?.let(::pctToFraction)
+            ?: weighted(overview.teams.map { it.assignmentFinalTime })
         return Dual(
-            regularFraction = regular.coerceIn(0.0, 1.0),
-            writtenFraction = written.coerceIn(0.0, 1.0),
+            regularFraction = regular?.coerceIn(0.0, 1.0),
+            writtenFraction = written?.coerceIn(0.0, 1.0),
         )
     }
 
@@ -34,9 +34,11 @@ object AbsenceSummary {
     fun pctToFraction(value: Double): Double =
         if (value > 1.0) value / 100.0 else value
 
-    private fun weightedOrZero(values: List<AbsenceFraction>): Double {
-        val total = values.sumOf { it.total }
-        if (total <= 0.0) return 0.0
-        return values.sumOf { it.current } / total
+    /** Σcurrent / Σtotal over the fractions Lectio showed; null when none has a total. */
+    internal fun weighted(values: List<AbsenceFraction?>): Double? {
+        val known = values.filterNotNull()
+        val total = known.sumOf { it.total }
+        if (total <= 0.0) return null
+        return known.sumOf { it.current } / total
     }
 }

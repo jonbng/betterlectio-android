@@ -3,27 +3,39 @@ package dk.betterlectio.android.feature.absence
 import java.time.LocalDate
 import java.time.LocalDateTime
 
+/** A Lectio absence amount such as "7/50" (modules) or "16,5/144" (elevtid). */
 data class AbsenceFraction(
-    val current: Double = 0.0,
-    val total: Double = 0.0,
-)
+    val current: Double,
+    val total: Double,
+) {
+    /** current / total, or null when the total is zero (0/0 has no share). */
+    val ratio: Double?
+        get() = if (total > 0.0) current / total else null
+}
 
+/**
+ * One hold row of Lectio's fravær overview (`SFTabStudentAbsenceDataTable`).
+ *
+ * Every metric is nullable: null means Lectio did not show the value or the
+ * parser could not read it. It is never folded into 0, so a parse miss can't
+ * look like "0 % fravær". Percentages are ratios (12,5 % → 0.125).
+ */
 data class AbsenceTeamRow(
     val team: String,
     /** Flutter: `HE` + holdelementid */
     val teamId: String? = null,
     /** Lectio "Periode" percentage for the selected date range. */
-    val regularCurrentPercent: Double,
+    val regularCurrentPercent: Double?,
     /** Lectio "Opgjort" percentage. */
-    val regularFinalPercent: Double,
+    val regularFinalPercent: Double?,
     /** Lectio "Periode" percentage for written work. */
-    val assignmentCurrentPercent: Double,
+    val assignmentCurrentPercent: Double?,
     /** Lectio "Opgjort" percentage for written work. */
-    val assignmentFinalPercent: Double,
-    val regularCurrentModules: AbsenceFraction = AbsenceFraction(),
-    val regularFinalModules: AbsenceFraction = AbsenceFraction(),
-    val assignmentCurrentTime: AbsenceFraction = AbsenceFraction(),
-    val assignmentFinalTime: AbsenceFraction = AbsenceFraction(),
+    val assignmentFinalPercent: Double?,
+    val regularCurrentModules: AbsenceFraction? = null,
+    val regularFinalModules: AbsenceFraction? = null,
+    val assignmentCurrentTime: AbsenceFraction? = null,
+    val assignmentFinalTime: AbsenceFraction? = null,
     val regularYearPercent: Double? = null,
     val regularYearModules: AbsenceFraction? = null,
     val assignmentYearPercent: Double? = null,
@@ -31,12 +43,21 @@ data class AbsenceTeamRow(
 ) {
     /**
      * Written "Opgjort" share for display: Lectio's percentage, or the elevtid
-     * fraction's ratio when the row only shows the fraction (24.092 single column).
+     * fraction's ratio when the row only shows the fraction (24.092 single
+     * column). Null when Lectio shows neither.
      */
-    val assignmentFinalDisplayPercent: Double
-        get() = assignmentFinalPercent.takeIf { it > 0.0 }
-            ?: assignmentFinalTime.takeIf { it.total > 0.0 }?.let { it.current / it.total }
-            ?: 0.0
+    val assignmentFinalDisplayPercent: Double?
+        get() = assignmentFinalPercent ?: assignmentFinalTime?.ratio
+
+    /** True when at least one metric of the row was read. */
+    val hasAnyMetric: Boolean
+        get() = listOf(
+            regularCurrentPercent, regularFinalPercent, assignmentCurrentPercent, assignmentFinalPercent,
+            regularYearPercent, assignmentYearPercent,
+        ).any { it != null } || listOf(
+            regularCurrentModules, regularFinalModules, assignmentCurrentTime, assignmentFinalTime,
+            regularYearModules, assignmentYearTime,
+        ).any { it != null }
 }
 
 data class AbsenceMetricTotals(
@@ -46,12 +67,25 @@ data class AbsenceMetricTotals(
     val assessedAmount: AbsenceFraction? = null,
     val yearPercent: Double? = null,
     val yearAmount: AbsenceFraction? = null,
-)
+) {
+    val hasAnyMetric: Boolean
+        get() = listOf(periodPercent, assessedPercent, yearPercent).any { it != null } ||
+            listOf(periodAmount, assessedAmount, yearAmount).any { it != null }
+}
 
 data class AbsenceTotals(
     val regular: AbsenceMetricTotals = AbsenceMetricTotals(),
     val written: AbsenceMetricTotals = AbsenceMetricTotals(),
-)
+    /**
+     * Whether the page had Lectio's hold table (`SFTabStudentAbsenceDataTable`).
+     * Set by [AbsenceParser.parseTotals]; null when the totals did not come from a
+     * Lectio page (demo data).
+     */
+    val holdTableFound: Boolean? = null,
+) {
+    val hasAnyMetric: Boolean
+        get() = regular.hasAnyMetric || written.hasAnyMetric
+}
 
 /**
  * Single absence registration or missing-cause row.

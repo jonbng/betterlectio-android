@@ -28,4 +28,15 @@ class AbsenceChartSeriesTest {
     fun fromTeams_empty_input_returns_empty() {
         assertTrue(AbsenceChartSeries.fromTeams(emptyList()).isEmpty())
     }
+
+    @Test
+    fun fromTeams_leaves_out_holds_without_an_opgjort_value() {
+        val teams = listOf(
+            AbsenceTeamRow("Ma A", regularCurrentPercent = null, regularFinalPercent = null, assignmentCurrentPercent = null, assignmentFinalPercent = null),
+            AbsenceTeamRow("Fy B", regularCurrentPercent = null, regularFinalPercent = 0.0, assignmentCurrentPercent = null, assignmentFinalPercent = null),
+        )
+        val bars = AbsenceChartSeries.fromTeams(teams)
+        assertEquals(listOf("Fy B"), bars.map { it.label })
+        assertEquals(0.0, bars.single().fraction, 1e-9)
+    }
 }

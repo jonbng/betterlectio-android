@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -67,6 +68,7 @@ import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.feature.absence.AbsenceChartSeries
 import dk.betterlectio.android.feature.absence.AbsenceForecast
 import dk.betterlectio.android.feature.absence.AbsenceOverview
+import dk.betterlectio.android.feature.absence.AbsenceOverviewState
 import dk.betterlectio.android.feature.absence.AbsencePresentation
 import dk.betterlectio.android.feature.absence.AbsenceRegistration
 import dk.betterlectio.android.feature.absence.AbsenceSummary
@@ -78,6 +80,7 @@ import dk.betterlectio.android.ui.components.AppListMeta
 import dk.betterlectio.android.ui.components.AppListPrimary
 import dk.betterlectio.android.ui.components.AppListRow
 import dk.betterlectio.android.ui.components.AppListSecondary
+import dk.betterlectio.android.ui.components.EmptyBox
 import dk.betterlectio.android.ui.components.ErrorBox
 import dk.betterlectio.android.ui.components.LoadingBox
 import dk.betterlectio.android.ui.components.SectionHeader
@@ -179,6 +182,16 @@ internal fun AbsenceOverviewTab(
     onSetLimit: (Double) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // A page we could not read is an error, never "0 %".
+    if (AbsencePresentation.overviewState(overview) == AbsenceOverviewState.PARSE_MISS) {
+        EmptyBox(
+            text = stringResource(R.string.absence_parse_miss_title),
+            description = stringResource(R.string.absence_parse_miss_hint),
+            icon = Icons.Outlined.ErrorOutline,
+            modifier = modifier,
+        )
+        return
+    }
     val dual = AbsenceSummary.dual(overview)
     val bars = AbsenceChartSeries.fromTeams(overview.teams).map { bar ->
         bar.copy(label = displaySubject(bar.label))
@@ -303,15 +316,16 @@ internal fun AbsenceOverviewTab(
                     AppListSecondary(
                         stringResource(
                             R.string.absence_period_assessed,
-                            "%.1f".format(row.regularCurrentPercent * 100),
-                            "%.1f".format(row.regularFinalPercent * 100),
+                            AbsencePresentation.percentLabel(row.regularCurrentPercent),
+                            AbsencePresentation.percentLabel(row.regularFinalPercent),
                         ),
                     )
-                    if (row.assignmentFinalDisplayPercent > 0) {
+                    val writtenShare = row.assignmentFinalDisplayPercent
+                    if (writtenShare != null && writtenShare > 0) {
                         AppListMeta(
                             stringResource(
                                 R.string.absence_assignments_pct,
-                                "%.1f".format(row.assignmentFinalDisplayPercent * 100),
+                                AbsencePresentation.percentLabel(writtenShare),
                             ),
                         )
                     }
@@ -355,8 +369,8 @@ internal fun AbsenceOverviewTab(
 }
 
 @Composable
-private fun AbsenceLimitRingColumn(fraction: Double, limitPercent: Double, label: String) {
-    val percentText = "%.1f %%".format(fraction * 100)
+private fun AbsenceLimitRingColumn(fraction: Double?, limitPercent: Double, label: String) {
+    val percentText = fraction?.let { "%.1f %%".format(it * 100) } ?: AbsencePresentation.MISSING
     val description = stringResource(
         R.string.absence_limit_ring_cd,
         "$label $percentText",
@@ -588,7 +602,7 @@ internal fun AbsenceRegistrationRow(
 ) {
     val hold = reg.team.ifBlank { reg.activityTitle }
     val subjectName = displaySubject(hold)
-    val fraction = reg.percent ?: 0.0
+    val fraction = reg.percent
     val missingLabel = stringResource(R.string.absence_missing_label)
     val causeLine = buildString {
         if (reg.missingCause || reg.cause.isBlank()) {
