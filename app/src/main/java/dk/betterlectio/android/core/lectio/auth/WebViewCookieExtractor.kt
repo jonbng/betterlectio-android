@@ -52,6 +52,9 @@ interface WebViewCookieExtractor {
     suspend fun clearAllWebViewData()
 }
 
+/** How long [AndroidWebViewCookieExtractor.clearLectioCookiesAwaited] waits for CookieManager. */
+private const val CLEAR_TIMEOUT_MS = 2_000L
+
 @Singleton
 class AndroidWebViewCookieExtractor @Inject constructor(
     @param:ApplicationContext private val appContext: Context,
@@ -180,8 +183,6 @@ class AndroidWebViewCookieExtractor @Inject constructor(
     }
 
     companion object {
-        private const val CLEAR_TIMEOUT_MS = 2_000L
-
         /**
          * Broad probe set — CookieManager only returns cookies that would be sent to each URL.
          * Include school-agnostic /lectio/ paths so path-scoped cookies still surface.
