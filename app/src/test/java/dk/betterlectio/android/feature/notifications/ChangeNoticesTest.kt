@@ -88,12 +88,70 @@ class ChangeNoticesTest {
     }
 
     @Test
-    fun a_new_week_or_a_gap_announces_none_of_the_weeks_existing_changes() {
-        // Monday rollover: every id is new. The week's cancellations were not news to us.
+    fun a_week_without_a_snapshot_or_after_a_gap_announces_none_of_its_existing_changes() {
+        // No snapshot for this week (first run, or a week we never polled): every id is new,
+        // and the week's cancellations are not news to us.
         assertTrue(scheduleNotices(emptyMap()).isEmpty())
         // Same ids, but the last good run was yesterday morning.
         val stale = ScheduleNotices.states(events).mapValues { EventStatus.NORMAL.name }
         assertTrue(scheduleNotices(stale, ageMinutes = 24 * 60).isEmpty())
+    }
+
+    @Test
+    fun a_monday_lesson_cancelled_over_the_weekend_is_announced_on_monday() {
+        // Sunday 13/12 23:45: the poll fetched next week (week 51) as well and kept it under
+        // that week's own snapshot. Monday's first lesson was still on.
+        val sunday = LocalDateTime.of(2026, 12, 13, 23, 45)
+        val mondayEarly = LocalDateTime.of(2026, 12, 14, 7, 0)
+        val firstLesson = lesson("2026-12-14", 8, 10)
+        assertEquals(EventStatus.CANCELLED, firstLesson.status)
+        val sundayWeek = ScheduleNotices.Week.of(sunday.toLocalDate())
+        assertEquals(ScheduleNotices.Week(2026, 50), sundayWeek)
+        val polledOnSunday = sundayWeek.next()
+        val sundayScope = (NotificationScope.schedule(weekHtml, polledOnSunday.year, polledOnSunday.week, sunday.toLocalDate()) as NotificationScope.Verdict.Compare).scope
+        val snapshot = Snapshot(
+            ScheduleNotices.states(events) + (firstLesson.id to EventStatus.NORMAL.name),
+            ms(sunday),
+            sundayScope,
+        )
+
+        // Monday 07:00: the week rolled over, and this week's snapshot is the one from Sunday.
+        val mondayWeek = ScheduleNotices.Week.of(mondayEarly.toLocalDate())
+        assertEquals(polledOnSunday.snapshotKey, mondayWeek.snapshotKey)
+        val scope = (NotificationScope.schedule(weekHtml, mondayWeek.year, mondayWeek.week, mondayEarly.toLocalDate()) as NotificationScope.Verdict.Compare).scope
+        val transitions = NotificationSnapshotDiff.transitions(snapshot, ScheduleNotices.states(events), scope, ms(mondayEarly))
+        val notice = ScheduleNotices.notices(transitions, events, mondayEarly).single()
+
+        assertTrue(notice is ScheduleNotices.Notice.StatusChanged)
+        assertEquals(firstLesson.id, notice.event.id)
+        assertEquals(EventStatus.NORMAL, (notice as ScheduleNotices.Notice.StatusChanged).from)
+    }
+
+    @Test
+    fun next_week_is_checked_every_run_from_friday_and_hourly_before() {
+        val hour = 60 * 60_000L
+        val tuesday = LocalDate.of(2026, 12, 15)
+        val nowMs = ms(tuesday.atTime(12, 0))
+        assertTrue(ScheduleNotices.isNextWeekCheckDue(tuesday, nowMs, null))
+        assertTrue(!ScheduleNotices.isNextWeekCheckDue(tuesday, nowMs, nowMs - 15 * 60_000))
+        assertTrue(ScheduleNotices.isNextWeekCheckDue(tuesday, nowMs, nowMs - hour))
+        assertTrue(ScheduleNotices.isNextWeekCheckDue(tuesday, nowMs, nowMs + 60_000)) // clock went back
+        for (day in listOf(18, 19, 20)) { // Friday, Saturday, Sunday
+            val date = LocalDate.of(2026, 12, day)
+            val at = ms(date.atTime(12, 0))
+            assertTrue(ScheduleNotices.isNextWeekCheckDue(date, at, at - 15 * 60_000))
+        }
+        // An hourly check always leaves a comparable snapshot.
+        assertTrue(ScheduleNotices.NEXT_WEEK_INTERVAL < NotificationSnapshotDiff.MAX_GAP)
+    }
+
+    @Test
+    fun next_week_crosses_the_year() {
+        assertEquals(ScheduleNotices.Week(2026, 52), ScheduleNotices.Week(2026, 51).next())
+        // 2026 has 53 ISO weeks; Monday 28/12/2026 is week 53, and the next is week 1 of 2027.
+        assertEquals(ScheduleNotices.Week(2026, 53), ScheduleNotices.Week.of(LocalDate.of(2026, 12, 28)))
+        assertEquals(ScheduleNotices.Week(2027, 1), ScheduleNotices.Week(2026, 53).next())
+        assertEquals(ScheduleNotices.Week(2027, 1), ScheduleNotices.Week.of(LocalDate.of(2027, 1, 3)).next())
     }
 
     @Test

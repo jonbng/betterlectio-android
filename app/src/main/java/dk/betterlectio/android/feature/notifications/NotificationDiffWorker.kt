@@ -28,7 +28,6 @@ import dk.betterlectio.android.R
 import dk.betterlectio.android.core.cache.SimpleCache
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppResult
-import dk.betterlectio.android.core.util.LectioDateUtils
 import dk.betterlectio.android.feature.assignments.AssignmentItem
 import dk.betterlectio.android.feature.assignments.AssignmentRepository
 import dk.betterlectio.android.feature.homework.HomeworkItem
@@ -38,6 +37,7 @@ import dk.betterlectio.android.feature.live.LiveLessonScheduler
 import dk.betterlectio.android.feature.messages.MessageFolder
 import dk.betterlectio.android.feature.messages.MessageRepository
 import dk.betterlectio.android.feature.schedule.ScheduleRepository
+import dk.betterlectio.android.feature.schedule.ScheduleWeek
 import dk.betterlectio.android.feature.schedule.statusLabel
 import dk.betterlectio.android.feature.schedule.timeLabel
 import dk.betterlectio.android.feature.settings.SettingsStore
@@ -94,9 +94,8 @@ class NotificationDiffWorker(
             ?.value
 
         val ctx = applicationContext
-        val year = LectioDateUtils.isoWeekYear()
-        val week = LectioDateUtils.isoWeek()
-        val scheduleResult = deps.scheduleRepository().loadWeek(year, week, forceRefresh = true)
+        val thisWeek = ScheduleNotices.Week.of(LocalDate.now())
+        val scheduleResult = deps.scheduleRepository().loadWeek(thisWeek.year, thisWeek.week, forceRefresh = true)
         if (scheduleResult is AppResult.Success) {
             val todayEvents = scheduleResult.data.days
                 .find { it.date == LocalDate.now() }
@@ -108,31 +107,26 @@ class NotificationDiffWorker(
         }
 
         if (!settings.notifEvents.value) {
-            snapshots.clear(SnapshotCategory.EVENTS)
-        } else if (scheduleResult is AppResult.Success) {
-            val html = freshHtml("schedule_${student.studentId}_${year}_$week")
-            val verdict = html?.let { NotificationScope.schedule(it, year, week, LocalDate.now()) }
-            if (verdict is NotificationScope.Verdict.Compare) {
-                val allEvents = scheduleResult.data.days.flatMap { it.events }
-                val current = ScheduleNotices.states(allEvents)
-                val nowMs = System.currentTimeMillis()
-                val transitions = NotificationSnapshotDiff.transitions(
-                    previous = snapshots.read(SnapshotCategory.EVENTS),
-                    current = current,
-                    scope = verdict.scope,
-                    nowMs = nowMs,
-                )
-                if (canPostNotifications) {
-                    ScheduleNotices.notices(transitions, allEvents, LocalDateTime.now())
-                        .take(MAX_EVENT_NOTIFICATIONS)
-                        .forEach { postScheduleNotice(it, nm, settings) }
+            snapshots.retainScheduleWeeks(emptySet())
+        } else {
+            val nextWeek = thisWeek.next()
+            snapshots.retainScheduleWeeks(setOf(thisWeek.snapshotKey, nextWeek.snapshotKey))
+            val notices = mutableListOf<ScheduleNotices.Notice>()
+            if (scheduleResult is AppResult.Success) {
+                notices += diffScheduleWeek(thisWeek, scheduleResult.data, student.studentId, snapshots, ::freshHtml)
+            }
+            // Next week too, so Monday's lessons are known before Monday (see ScheduleNotices).
+            val lastNextWeekCheck = snapshots.read(nextWeek.snapshotKey)?.takenAtMs
+            if (ScheduleNotices.isNextWeekCheckDue(LocalDate.now(), System.currentTimeMillis(), lastNextWeekCheck)) {
+                val nextResult = deps.scheduleRepository().loadWeek(nextWeek.year, nextWeek.week, forceRefresh = true)
+                if (nextResult is AppResult.Success) {
+                    notices += diffScheduleWeek(nextWeek, nextResult.data, student.studentId, snapshots, ::freshHtml)
                 }
-                snapshots.write(
-                    SnapshotCategory.EVENTS,
-                    NotificationSnapshotDiff.Snapshot(current, nowMs, verdict.scope),
-                )
-            } else if (verdict is NotificationScope.Verdict.Skip) {
-                Timber.i("Schedule notifications skipped: %s", verdict.reason)
+            }
+            if (canPostNotifications) {
+                notices.sortedWith(ScheduleNotices.order)
+                    .take(MAX_EVENT_NOTIFICATIONS)
+                    .forEach { postScheduleNotice(it, nm, settings) }
             }
         }
 
@@ -228,6 +222,40 @@ class NotificationDiffWorker(
         }
 
         return Result.success()
+    }
+
+    /**
+     * Compares one fetched week with its own snapshot and stores the new one. Returns what is
+     * worth posting; nothing when the page came from the cache or shows another school year
+     * or week (the snapshot is then left as it was).
+     */
+    private fun diffScheduleWeek(
+        week: ScheduleNotices.Week,
+        data: ScheduleWeek,
+        studentId: String,
+        snapshots: SnapshotStore,
+        freshHtml: (String) -> String?,
+    ): List<ScheduleNotices.Notice> {
+        val html = freshHtml("schedule_${studentId}_${week.year}_${week.week}") ?: return emptyList()
+        return when (val verdict = NotificationScope.schedule(html, week.year, week.week, LocalDate.now())) {
+            is NotificationScope.Verdict.Skip -> {
+                Timber.i("Schedule notifications skipped for %s: %s", week.snapshotKey, verdict.reason)
+                emptyList()
+            }
+            is NotificationScope.Verdict.Compare -> {
+                val allEvents = data.days.flatMap { it.events }
+                val current = ScheduleNotices.states(allEvents)
+                val nowMs = System.currentTimeMillis()
+                val transitions = NotificationSnapshotDiff.transitions(
+                    previous = snapshots.read(week.snapshotKey),
+                    current = current,
+                    scope = verdict.scope,
+                    nowMs = nowMs,
+                )
+                snapshots.write(week.snapshotKey, NotificationSnapshotDiff.Snapshot(current, nowMs, verdict.scope))
+                ScheduleNotices.notices(transitions, allEvents, LocalDateTime.now())
+            }
+        }
     }
 
     private fun postScheduleNotice(
@@ -572,8 +600,8 @@ class NotificationDiffWorker(
         /** File timestamps can be coarse; a cache write this close to the run start is ours. */
         private const val FRESH_TOLERANCE_MS = 2_000L
 
+        /** Schedule snapshots are per week instead, see [ScheduleNotices.Week.snapshotKey]. */
         private enum class SnapshotCategory(val key: String) {
-            EVENTS("events"),
             MESSAGES("messages"),
             ASSIGNMENTS("assignments"),
             HOMEWORK("homework"),
@@ -588,34 +616,56 @@ class NotificationDiffWorker(
             private val prefs: SharedPreferences,
             private val studentId: String,
         ) {
-            fun read(category: SnapshotCategory): NotificationSnapshotDiff.Snapshot? {
-                val statesKey = statesKey(category)
-                if (!prefs.contains(statesKey) || !prefs.contains(atKey(category))) return null
+            fun read(category: SnapshotCategory): NotificationSnapshotDiff.Snapshot? = read(category.key)
+
+            fun write(category: SnapshotCategory, snapshot: NotificationSnapshotDiff.Snapshot) =
+                write(category.key, snapshot)
+
+            /** A switched-off category starts from a fresh baseline when switched on again. */
+            fun clear(category: SnapshotCategory) = clear(category.key)
+
+            fun read(key: String): NotificationSnapshotDiff.Snapshot? {
+                val statesKey = statesKey(key)
+                if (!prefs.contains(statesKey) || !prefs.contains(atKey(key))) return null
                 return NotificationSnapshotDiff.Snapshot(
                     states = NotificationSnapshotDiff.decodeStates(
                         prefs.getStringSet(statesKey, emptySet()).orEmpty(),
                     ),
-                    takenAtMs = prefs.getLong(atKey(category), 0L),
-                    scope = prefs.getString(scopeKey(category), null).orEmpty(),
+                    takenAtMs = prefs.getLong(atKey(key), 0L),
+                    scope = prefs.getString(scopeKey(key), null).orEmpty(),
                 )
             }
 
-            fun write(category: SnapshotCategory, snapshot: NotificationSnapshotDiff.Snapshot) {
+            fun write(key: String, snapshot: NotificationSnapshotDiff.Snapshot) {
                 prefs.edit {
-                    putStringSet(statesKey(category), NotificationSnapshotDiff.encodeStates(snapshot.states))
-                    putLong(atKey(category), snapshot.takenAtMs)
-                    putString(scopeKey(category), snapshot.scope)
+                    putStringSet(statesKey(key), NotificationSnapshotDiff.encodeStates(snapshot.states))
+                    putLong(atKey(key), snapshot.takenAtMs)
+                    putString(scopeKey(key), snapshot.scope)
                 }
             }
 
-            /** A switched-off category starts from a fresh baseline when switched on again. */
-            fun clear(category: SnapshotCategory) {
-                if (!prefs.contains(statesKey(category))) return
+            fun clear(key: String) {
+                if (!prefs.contains(statesKey(key)) && !prefs.contains(atKey(key))) return
                 prefs.edit {
-                    remove(statesKey(category))
-                    remove(atKey(category))
-                    remove(scopeKey(category))
+                    remove(statesKey(key))
+                    remove(atKey(key))
+                    remove(scopeKey(key))
                 }
+            }
+
+            /**
+             * Drops this student's schedule week snapshots other than [keep] (past weeks), and
+             * the single-week "events" snapshot of earlier builds.
+             */
+            fun retainScheduleWeeks(keep: Set<String>) {
+                val pattern = Regex(
+                    "^snapshot_v3_(events_w\\d{4}-\\d{1,2})(?:_at|_scope)?_" + Regex.escape(studentId) + "$",
+                )
+                val stale = prefs.all.keys.mapNotNullTo(mutableSetOf()) { pref ->
+                    pattern.find(pref)?.groupValues?.get(1)?.takeIf { it !in keep }
+                }
+                stale.forEach(::clear)
+                clear(LEGACY_EVENTS_KEY)
             }
 
             /** v2 snapshots (id+status keys, no time or scope) are never read again. */
@@ -624,9 +674,13 @@ class NotificationDiffWorker(
                 if (legacy.isNotEmpty()) prefs.edit { legacy.forEach(::remove) }
             }
 
-            private fun statesKey(category: SnapshotCategory) = "snapshot_v3_${category.key}_$studentId"
-            private fun atKey(category: SnapshotCategory) = "snapshot_v3_${category.key}_at_$studentId"
-            private fun scopeKey(category: SnapshotCategory) = "snapshot_v3_${category.key}_scope_$studentId"
+            private fun statesKey(key: String) = "snapshot_v3_${key}_$studentId"
+            private fun atKey(key: String) = "snapshot_v3_${key}_at_$studentId"
+            private fun scopeKey(key: String) = "snapshot_v3_${key}_scope_$studentId"
+
+            private companion object {
+                const val LEGACY_EVENTS_KEY = "events"
+            }
         }
 
         fun enqueue(context: Context) {

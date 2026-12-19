@@ -1,10 +1,12 @@
 package dk.betterlectio.android.feature.notifications
 
+import dk.betterlectio.android.core.util.LectioDateUtils
 import dk.betterlectio.android.feature.assignments.AssignmentItem
 import dk.betterlectio.android.feature.homework.HomeworkItem
 import dk.betterlectio.android.feature.schedule.EventStatus
 import dk.betterlectio.android.feature.schedule.ScheduleEvent
 import java.time.DayOfWeek
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -12,10 +14,45 @@ import java.time.LocalDateTime
  * Which schedule changes become a notification (schedule-changes toggle).
  *
  * Only status transitions of lessons the previous run already knew count (see
- * [NotificationSnapshotDiff]). A lesson that is already over is never announced. The poll
- * only covers the current week, so "upcoming" means later this week.
+ * [NotificationSnapshotDiff]). A lesson that is already over is never announced.
+ *
+ * The poll covers this week and next week, each with its own snapshot ([Week.snapshotKey]).
+ * Next week is what makes Monday work: when the week rolls over, its lessons are already in
+ * the snapshot taken as "next week" on Sunday, so a Monday lesson cancelled over the weekend
+ * is a transition like any other instead of a silent new-week baseline.
  */
 object ScheduleNotices {
+    /** An ISO week, as Lectio's `week=` parameter and the schedule cache key use it. */
+    data class Week(val year: Int, val week: Int) {
+        /** Snapshot name for this week in the worker's snapshot store. */
+        val snapshotKey: String get() = "events_w$year-$week"
+
+        fun next(): Week = of(LectioDateUtils.weekStart(year, week).plusWeeks(1))
+
+        companion object {
+            fun of(date: LocalDate): Week = Week(LectioDateUtils.isoWeekYear(date), LectioDateUtils.isoWeek(date))
+        }
+    }
+
+    /** Monday to Thursday, next week is checked at most this often. */
+    val NEXT_WEEK_INTERVAL: Duration = Duration.ofMinutes(60)
+
+    /**
+     * Whether this run also fetches next week. From Friday on every run does, because a
+     * change for Monday is urgent. Earlier in the week a change for next week is not, so an
+     * hourly check keeps the extra Lectio requests down; that is well inside
+     * [NotificationSnapshotDiff.MAX_GAP], so the snapshot stays comparable.
+     */
+    fun isNextWeekCheckDue(today: LocalDate, nowMs: Long, lastCheckMs: Long?): Boolean =
+        lastCheckMs == null ||
+            nowMs < lastCheckMs ||
+            today.dayOfWeek >= DayOfWeek.FRIDAY ||
+            nowMs - lastCheckMs >= NEXT_WEEK_INTERVAL.toMillis()
+
+    /** Earliest lesson first; also used to merge this week's and next week's notices. */
+    val order: Comparator<Notice> =
+        compareBy<Notice>({ it.event.start ?: it.event.date.atStartOfDay() }, { it.event.id })
+
     sealed interface Notice {
         val event: ScheduleEvent
 
@@ -53,7 +90,7 @@ object ScheduleNotices {
                 // A change that was undone (changed → normal) is not worth a buzz.
                 else -> null
             }
-        }.sortedWith(compareBy({ it.event.start ?: it.event.date.atStartOfDay() }, { it.event.id }))
+        }.sortedWith(order)
     }
 
     private fun isOver(event: ScheduleEvent, now: LocalDateTime): Boolean {
