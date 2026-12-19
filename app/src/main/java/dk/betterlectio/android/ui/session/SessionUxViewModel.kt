@@ -15,6 +15,7 @@ import dk.betterlectio.android.core.model.Student
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
 import dk.betterlectio.android.ui.auth.ExternalLaunchAttempt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -116,6 +117,8 @@ class SessionUxViewModel internal constructor(
     private var signedIn: Student? = null
     private var signedInSinceMs = 0L
     private val installInFlight = AtomicBoolean(false)
+    /** The WebView jar is being emptied before the MitID dialog opens. */
+    private val preparing = AtomicBoolean(false)
     private var debugAgeDays: Double? = null
 
     init {
@@ -256,14 +259,46 @@ class SessionUxViewModel internal constructor(
 
     private fun start(school: School, inPlace: InPlaceLogin) {
         if (_state.value.reLogin != null) return
+        if (!preparing.compareAndSet(false, true)) return
         installInFlight.set(false)
-        login.onStarted(inPlace.trigger)
-        _state.update {
-            it.copy(
-                reLogin = ReLogin(school = school, inPlace = inPlace),
-                lifetime = it.lifetime?.copy(error = null),
-                resume = it.resume?.copy(error = null),
-            )
+        viewModelScope.launch {
+            // The dialog's WebView must not present a Lectio key from an earlier login: the
+            // app may have rotated it since (see InPlaceLoginRunner.clearWebViewCookies).
+            val cleared = try {
+                login.clearWebViewCookies()
+                null
+            } catch (e: CancellationException) {
+                preparing.set(false)
+                throw e
+            } catch (e: Exception) {
+                e
+            }
+            preparing.set(false)
+            if (cleared != null) {
+                // Without an empty jar the dialog is not safe to open; show the error instead.
+                val error = AppError.Unknown(cleared.message, cleared)
+                _state.update {
+                    it.copy(
+                        lifetime = it.lifetime?.copy(error = error),
+                        resume = it.resume?.copy(error = error),
+                    )
+                }
+                return@launch
+            }
+            val current = _state.value
+            val cardStillUp = when (inPlace.trigger) {
+                InPlaceLogin.TRIGGER_LIFETIME_PROMPT -> current.lifetime != null
+                else -> current.resume != null
+            }
+            if (!cardStillUp || current.reLogin != null) return@launch
+            login.onStarted(inPlace.trigger)
+            _state.update {
+                it.copy(
+                    reLogin = ReLogin(school = school, inPlace = inPlace),
+                    lifetime = it.lifetime?.copy(error = null),
+                    resume = it.resume?.copy(error = null),
+                )
+            }
         }
     }
 
@@ -316,6 +351,17 @@ class SessionUxViewModel internal constructor(
                         _state.update { it.copy(reLogin = null, lifetime = null) }
                         login.logout()
                     } else {
+                        // The login may have failed after its key was saved (the confirm
+                        // request); the finalizer empties the jar then. Empty it here too, so
+                        // no path out of this card (the login screen included) finds a key
+                        // of this attempt in the WebView.
+                        try {
+                            login.clearWebViewCookies()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // The next dialog clears again before it opens.
+                        }
                         login.onFailed(reLogin.inPlace.trigger, result.error)
                         _state.update {
                             it.copy(

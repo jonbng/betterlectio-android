@@ -220,6 +220,7 @@ class LectioHttpEngine @Inject constructor(
                     sessionEvents.emitSessionExpired(
                         detectionSource = trigger,
                         diagnostics = diagnostics(studentId, lastVerifiedAtStart, staleAtStart, signals),
+                        generation = generationAtStart,
                     )
                     throw LectioError.SessionExpired
                 }
@@ -290,7 +291,15 @@ class LectioHttpEngine @Inject constructor(
         }
 
         if (lastError is LectioError.InvalidCredentials) {
-            sessionEvents.emitSessionExpired("http_invalid_credentials_after_retries")
+            // A request without a student (the login probes) says nothing about the installed
+            // session: during the day-26 re-login the old login is still installed and working,
+            // and a failed probe of the new one must not wipe it.
+            if (request.studentId != null) {
+                sessionEvents.emitSessionExpired(
+                    "http_invalid_credentials_after_retries",
+                    generation = generationAtStart,
+                )
+            }
             throw LectioError.SessionExpired
         }
         throw lastError

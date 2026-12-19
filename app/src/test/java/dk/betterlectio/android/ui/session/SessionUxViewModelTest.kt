@@ -51,9 +51,18 @@ class SessionUxViewModelTest {
         var logouts = 0
         var nextStudent: Student = student
         var nextError: AppError? = null
+        /** What happened to the WebView jar and the dialog, in order. */
+        val steps = mutableListOf<String>()
+        var clearFails = false
 
         override fun onStarted(trigger: String) {
             started += trigger
+            steps += "dialog:$trigger"
+        }
+
+        override suspend fun clearWebViewCookies() {
+            if (clearFails) throw IllegalStateException("no WebView")
+            steps += "jar_cleared"
         }
 
         override suspend fun complete(school: School, callbackUrl: String, inPlace: InPlaceLogin): AppResult<Student> {
@@ -378,5 +387,52 @@ class SessionUxViewModelTest {
         vm.applyDebugOverrides(sessionAgeDays = 26, lossKind = null)
         vm.evaluateLifetimePrompt()
         assertEquals(HeadsUp.DaysLeft(4), vm.state.value.lifetime!!.headsUp)
+    }
+
+    @Test
+    fun the_webview_jar_is_emptied_before_the_heads_up_opens_the_mitid_dialog() {
+        signIn()
+        activity.markSessionStarted(student.studentId, System.currentTimeMillis() - 27 * dayMs)
+        val vm = viewModel()
+        inForegroundFor(seconds = 30)
+        vm.evaluateLifetimePrompt()
+
+        vm.startLifetimeLogin()
+
+        assertNotNull(vm.state.value.reLogin)
+        assertEquals(listOf("jar_cleared", "dialog:${InPlaceLogin.TRIGGER_LIFETIME_PROMPT}"), login.steps)
+    }
+
+    @Test
+    fun a_failed_heads_up_login_empties_the_jar_and_the_retry_empties_it_again_first() {
+        signIn()
+        activity.markSessionStarted(student.studentId, System.currentTimeMillis() - 27 * dayMs)
+        val vm = viewModel()
+        inForegroundFor(seconds = 30)
+        vm.evaluateLifetimePrompt()
+        login.nextError = AppError.Offline
+
+        vm.startLifetimeLogin()
+        vm.onMitIdLoginComplete("cb")
+        assertEquals(AppError.Offline, vm.state.value.lifetime!!.error)
+        assertNull(vm.state.value.reLogin)
+
+        login.steps.clear()
+        vm.startLifetimeLogin()
+        assertEquals(listOf("jar_cleared", "dialog:${InPlaceLogin.TRIGGER_LIFETIME_PROMPT}"), login.steps)
+    }
+
+    @Test
+    fun the_dialog_stays_closed_when_the_jar_cannot_be_emptied() {
+        signIn()
+        val vm = viewModel()
+        lectioEndsSession()
+        login.clearFails = true
+
+        vm.startResumeLogin()
+
+        assertNull(vm.state.value.reLogin)
+        assertTrue(login.started.isEmpty())
+        assertNotNull(vm.state.value.resume!!.error)
     }
 }

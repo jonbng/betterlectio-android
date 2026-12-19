@@ -129,7 +129,12 @@ class LoginSessionFinalizerTest {
     }
 
     @Test
-    fun failed_confirm_keeps_the_webview_jar() = runBlocking {
+    fun a_confirm_that_fails_after_the_save_still_empties_the_webview_jar() = runBlocking {
+        // The day-26 re-login: the student stays installed, and the app keeps running (and
+        // rotating) on the key saved before the confirm. The jar's copy of that key must go,
+        // or the next MitID dialog presents it after the app has moved on.
+        controller.installSession(student, LectioCredentials(autologinkey = "Kold", sessionId = "Sold"))
+        order.clear()
         status = 500
         try {
             finalizer.finalize(student, LectioCredentials(autologinkey = "K0", sessionId = "S0"))
@@ -137,6 +142,23 @@ class LoginSessionFinalizerTest {
         } catch (_: LectioError.Http) {
             // expected
         }
-        assertTrue(order.isEmpty())
+        assertEquals("the new key was saved before the confirm", "K0", store.loadCredentials("s1")!!.autologinkey)
+        assertEquals(AuthState.Authenticated(student), controller.authState.value)
+        assertEquals(listOf("webview_cleared"), order.toList())
+    }
+
+    @Test
+    fun a_confirm_lost_to_a_network_blip_still_empties_the_webview_jar() = runBlocking {
+        controller.installSession(student, LectioCredentials(autologinkey = "Kold", sessionId = "Sold"))
+        order.clear()
+        server.shutdown()
+        try {
+            finalizer.finalize(student, LectioCredentials(autologinkey = "K0", sessionId = "S0"))
+            fail("expected the confirm to fail")
+        } catch (_: LectioError) {
+            // expected: offline / network
+        }
+        assertEquals("K0", store.loadCredentials("s1")!!.autologinkey)
+        assertEquals(listOf("webview_cleared"), order.toList())
     }
 }

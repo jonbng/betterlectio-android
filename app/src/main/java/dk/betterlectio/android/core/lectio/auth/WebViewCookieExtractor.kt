@@ -16,6 +16,7 @@ import dk.betterlectio.android.core.result.AppResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.net.URI
 import java.time.Instant
@@ -37,6 +38,13 @@ interface WebViewCookieExtractor {
      * Best-effort sync clear (legacy). Prefer [clearAllWebViewData] on logout.
      */
     fun clearLectioCookies()
+
+    /**
+     * [clearLectioCookies], returning once the jar is empty. Use it before a WebView loads a
+     * Lectio page that must not present a key the app has rotated since (the reuse detector
+     * logs the student out everywhere).
+     */
+    suspend fun clearLectioCookiesAwaited() = clearLectioCookies()
 
     /**
      * iOS `CookieManager.clearAllWebViewData` — cookies + DOM storage + WebView HTTP cache.
@@ -112,6 +120,27 @@ class AndroidWebViewCookieExtractor @Inject constructor(
         cm.flush()
     }
 
+    override suspend fun clearLectioCookiesAwaited() {
+        withContext(Dispatchers.Main) {
+            val cm = CookieManager.getInstance()
+            val done = withTimeoutOrNull(CLEAR_TIMEOUT_MS) {
+                suspendCancellableCoroutine { cont ->
+                    cm.removeAllCookies { _ ->
+                        cm.removeSessionCookies { _ ->
+                            cm.flush()
+                            if (cont.isActive) cont.resume(Unit)
+                        }
+                    }
+                }
+            }
+            if (done == null) {
+                // The callbacks never came back: fall back to the fire-and-forget clear.
+                Timber.w("CookieManager did not confirm the cookie clear in time")
+                clearLectioCookies()
+            }
+        }
+    }
+
     override suspend fun clearAllWebViewData() {
         withContext(Dispatchers.Main) {
             val cm = CookieManager.getInstance()
@@ -142,6 +171,8 @@ class AndroidWebViewCookieExtractor @Inject constructor(
     }
 
     companion object {
+        private const val CLEAR_TIMEOUT_MS = 2_000L
+
         private const val PREFERRED_HOST = "www.lectio.dk"
 
         /** `name=value` pairs of one `CookieManager.getCookie` string, in order and with repeats. */

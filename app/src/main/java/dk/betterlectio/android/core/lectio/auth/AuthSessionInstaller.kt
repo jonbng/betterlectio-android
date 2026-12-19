@@ -28,9 +28,11 @@ import dk.betterlectio.android.feature.supabase.SupabaseAuthService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import timber.log.Timber
@@ -394,10 +396,10 @@ class AuthSessionInstaller @Inject constructor(
      * reported this death (with its request diagnostics), that signal is handled first and
      * this one finds the session already cleared.
      */
-    private fun forceLogoutSessionLost(detectionSource: String) {
+    private fun forceLogoutSessionLost(detectionSource: String, generation: Long? = null) {
         val student = sessionController.currentStudent ?: return
         if (student.isDemo) return
-        sessionEvents.emitSessionExpired(detectionSource)
+        sessionEvents.emitSessionExpired(detectionSource, generation = generation)
     }
 
     /**
@@ -427,12 +429,16 @@ class AuthSessionInstaller @Inject constructor(
                 return@launch
             }
 
+            // Captured before the probe: if a login is installed (or the session cleared)
+            // while it runs, its verdict (MissingCookies from the generation gate included)
+            // is about the old session and must not wipe the new one.
+            val generation = sessionEvents.sessionGeneration
             when (val probe = coldStartValidate(student)) {
                 ColdStartResult.Dead -> {
                     Timber.w("Cold-start validation: session dead — logging out")
                     // Engine may already have emitted sessionExpired → lectio session lost.
                     // Only wipe + analytics if we are still authenticated.
-                    forceLogoutSessionLost(detectionSource = "cold_start_validation")
+                    forceLogoutSessionLost(detectionSource = "cold_start_validation", generation = generation)
                     return@launch
                 }
                 is ColdStartResult.Deferred -> {
@@ -506,6 +512,11 @@ class AuthSessionInstaller @Inject constructor(
  * The WebView jar still holds the login-time `autologinkeyV2` + session id. Lectio rotates the
  * key on our first stale request, so that copy is stale from then on; anything that later
  * presents it (a WebView page, a future extraction) trips Lectio's reuse detector.
+ *
+ * The jar is dropped whenever the new key has been saved, also when the confirm request or
+ * the install fails. On the day-26 re-login the student is still installed under the same id,
+ * so the app keeps running (and rotating) on the saved key after a failure; a jar left behind
+ * would be presented by the next MitID dialog once that key has moved on.
  */
 internal class LoginSessionFinalizer(
     private val engine: LectioHttpEngine,
@@ -520,26 +531,36 @@ internal class LoginSessionFinalizer(
         val personId = student.studentId
         // Persist under real student id, then one more request so rotations bind to that id.
         credentialStore.saveCredentials(credentials, personId)
-        // A re-login while the old login is installed (lifetime prompt): a request of the old
-        // login still on its way must not write its cookies over the new ones, and queued ones
-        // must not send the old key. After the save, so a late write can only leave a valid
-        // key of the old chain, never a consumed one.
-        invalidateInFlight()
-        val confirm = engine.execute(
-            LectioRequest(
-                url = forsideUrl(student.gymId),
-                method = "GET",
-                priority = FetchPriority.Important,
-                studentId = personId,
-            ),
-            credentials,
-        )
-        val finalCreds = confirm.credentials
-        credentialStore.saveCredentials(finalCreds, personId)
-        sessionController.installSession(student, finalCreds)
-        runCatching { webViewCookies.clearLectioCookies() }
-            .onFailure { Timber.w(it, "Could not clear the WebView cookie jar after login") }
-        return finalCreds
+        try {
+            // A re-login while the old login is installed (lifetime prompt): a request of the
+            // old login still on its way must not write its cookies over the new ones, and
+            // queued ones must not send the old key. After the save, so a late write can only
+            // leave a valid key of the old chain, never a consumed one.
+            invalidateInFlight()
+            val confirm = engine.execute(
+                LectioRequest(
+                    url = forsideUrl(student.gymId),
+                    method = "GET",
+                    priority = FetchPriority.Important,
+                    studentId = personId,
+                ),
+                credentials,
+            )
+            val finalCreds = confirm.credentials
+            credentialStore.saveCredentials(finalCreds, personId)
+            sessionController.installSession(student, finalCreds)
+            return finalCreds
+        } finally {
+            dropWebViewCopy()
+        }
+    }
+
+    private suspend fun dropWebViewCopy() {
+        // NonCancellable: a cancelled login must still not leave the key behind in the jar.
+        withContext(NonCancellable) {
+            runCatching { webViewCookies.clearLectioCookiesAwaited() }
+                .onFailure { Timber.w(it, "Could not clear the WebView cookie jar after login") }
+        }
     }
 }
 
