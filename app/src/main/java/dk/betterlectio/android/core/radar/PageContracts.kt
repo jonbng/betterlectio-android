@@ -1,6 +1,7 @@
 package dk.betterlectio.android.core.radar
 
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -157,6 +158,120 @@ object PageContracts {
         coverage("fravaer_records", records, fravaerRecordsNativeRows(doc)),
         coverage("fravaer_missing_reasons", missing, fravaerMissingNativeRows(doc)),
     )
+
+    // ── Forside (forside.aspx) ──────────────────────────────────────────
+
+    /** A forside card: Lectio's island wrapper and the dashboard block the parser reads. */
+    enum class ForsideCard(val island: String, val block: String, private val stems: List<String>) {
+        AKTUEL(
+            "s_m_Content_Content_AktuelInformationIsland_pa",
+            "s_m_Content_Content_AktuelInformationDashboardBlock",
+            listOf("aktuel"),
+        ),
+        LEKTIER(
+            "s_m_Content_Content_LektierIsland_pa",
+            "s_m_Content_Content_LektierDashBoardBlock",
+            listOf("lektier"),
+        ),
+        OPGAVER(
+            "s_m_Content_Content_ElevOpgaveAfleveringerIsland_pa",
+            "s_m_Content_Content_ElevOpgaveAfleveringerDBB",
+            listOf("opgave"),
+        ),
+        ;
+
+        /** Lowercase id stems that still match this card after a rename like `…Island_pa_v2`. */
+        fun ownsId(lowerId: String): Boolean = stems.any { lowerId.contains(it) }
+    }
+
+    /** Ids of Lectio's forside containers (islands and dashboard blocks). */
+    private val FORSIDE_CONTAINER_ID = Regex("island_pa|dashboardblock|dbb|beskederinfo", RegexOption.IGNORE_CASE)
+
+    /** True when [card]'s island or dashboard block is on the page (the parser's anchors). */
+    fun forsideAnchorPresent(doc: Document, card: ForsideCard): Boolean =
+        HtmlSignals.byId(doc, card.island) != null || HtmlSignals.byId(doc, card.block) != null
+
+    /**
+     * Rows inside a forside container that belongs to something else (another card,
+     * Registreringer, Skema, …). The anchor-free route never counts them: a Registreringer
+     * bullet ("Lektioner mangler fraværsårsag") is not an Aktuelt item.
+     */
+    private fun inForeignForsideContainer(row: Element, card: ForsideCard): Boolean {
+        var el: Element? = row
+        while (el != null) {
+            val id = el.id()
+            if (id.isNotEmpty() && FORSIDE_CONTAINER_ID.containsMatchIn(id) && !card.ownsId(id.lowercase(Locale.ROOT))) {
+                return true
+            }
+            el = el.parent()
+        }
+        return false
+    }
+
+    /** [row]'s own matches for [query], not those of a nested table (layout rows never count). */
+    private fun Element.own(query: String): List<Element> = select(query).filter { it.closest("tr") === this }
+
+    private fun forsideItemRow(row: Element, card: ForsideCard): Boolean = when (card) {
+        ForsideCard.AKTUEL ->
+            row.own("td[class*=bullit]").isNotEmpty() &&
+                row.own("td.timeCol").isEmpty() &&
+                row.own("a[href]").none { it.attr("href").contains("fravaer", ignoreCase = true) }
+        ForsideCard.LEKTIER ->
+            row.own("a[href*=aktivitetforside]:not(.s2skemabrik)").isNotEmpty() && row.closest("table.s2skema") == null
+        ForsideCard.OPGAVER ->
+            row.own("a[href*='ElevAflevering.aspx'][href*='exerciseid=']").isNotEmpty()
+    }
+
+    /**
+     * Items Lectio shows on one forside card. With the card's island or block on the page,
+     * its own rows decide (Aktuelt: info cells, the others: rows with a link). Without them
+     * (renamed ids), rows in the content area are recognised by what they link to.
+     */
+    fun forsideNativeRows(doc: Document, card: ForsideCard): Int {
+        fun count(container: Element): Int = when (card) {
+            ForsideCard.AKTUEL -> container.select("td[class*=bullit], td.infoCol").size
+            else -> container.select("tr").count { it.selectFirst("a[href]") != null }
+        }
+        val island = HtmlSignals.byId(doc, card.island)
+        val block = HtmlSignals.byId(doc, card.block)
+        if (island != null || block != null) {
+            return maxOf(island?.let(::count) ?: 0, block?.let(::count) ?: 0)
+        }
+        val content = doc.getElementById("masterContent") ?: doc.getElementById("contenttable") ?: doc.body() ?: doc
+        return content.select("tr").count { row ->
+            row.closest("[id^=s_m_HeaderContent], [id^=m_HeaderContent]") == null &&
+                !inForeignForsideContainer(row, card) &&
+                forsideItemRow(row, card)
+        }
+    }
+
+    /**
+     * Coverage of the three cards the app reads (extension check names): `forside_aktuel`,
+     * `forside_lektier`, `forside_opgaver`. Aktuelt date headings are rows in Lectio but not
+     * items in the app, which the 50 % partial rule absorbs.
+     */
+    fun checkForside(doc: Document, aktuel: Int, lektier: Int, opgaver: Int): PageHealth = firstFailure(
+        coverage("forside_aktuel", aktuel, forsideNativeRows(doc, ForsideCard.AKTUEL)),
+        coverage("forside_lektier", lektier, forsideNativeRows(doc, ForsideCard.LEKTIER)),
+        coverage("forside_opgaver", opgaver, forsideNativeRows(doc, ForsideCard.OPGAVER)),
+    )
+
+    /**
+     * Was-non-empty guard for Aktuelt (`forside_aktuel_was_nonempty`): the last page we kept
+     * had items, this one has none, the Aktuelt island and block are both gone, and Lectio's
+     * content area still shows a real table. A present-but-empty island is a school with no
+     * news and always passes; so does a student we have no earlier page for.
+     */
+    fun forsideAktuelWasNonEmpty(doc: Document, aktuel: Int, lastAktuel: Int?): PageHealth {
+        if (aktuel > 0 || lastAktuel == null || lastAktuel <= 0) return PageHealth.Ok
+        if (forsideAnchorPresent(doc, ForsideCard.AKTUEL)) return PageHealth.Ok
+        val broad = HtmlSignals.broadNativeRows(doc)
+        return if (broad >= HtmlSignals.BROAD_CONTENT_MIN_ROWS) {
+            PageHealth.Failure("forside_aktuel", HealthKind.WAS_NONEMPTY, broad)
+        } else {
+            PageHealth.Ok
+        }
+    }
 
     // ── Pages without a contract ────────────────────────────────────────
 

@@ -9,7 +9,9 @@ import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
 import dk.betterlectio.android.feature.forside.ForsideAnnouncement
+import dk.betterlectio.android.core.remoteconfig.RemoteKillSwitch
 import dk.betterlectio.android.feature.forside.ForsideRepository
+import dk.betterlectio.android.feature.forside.ForsideSection
 import dk.betterlectio.android.feature.forside.ForsideSnapshot
 import dk.betterlectio.android.feature.forside.NeedsYouRanking
 import dk.betterlectio.android.feature.forside.NeedsYouSources
@@ -40,6 +42,8 @@ data class OverviewUiState(
     val aktueltLoading: Boolean = false,
     /** Set when the latest fetch failed; the cached list (if any) stays visible. */
     val aktueltError: AppError? = null,
+    /** False while the remote kill switch turns the forside part off: 'Aktuelt' is hidden. */
+    val aktueltEnabled: Boolean = true,
 )
 
 /**
@@ -54,9 +58,15 @@ class OverviewViewModel @Inject constructor(
     private val prefs: OverviewPrefs,
     private val pendingTarget: PendingOverviewTarget,
     private val session: SessionController,
+    private val killSwitch: RemoteKillSwitch,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(OverviewUiState(collapsed = prefs.isCollapsed()))
+    private val _state = MutableStateFlow(
+        OverviewUiState(
+            collapsed = prefs.isCollapsed(),
+            aktueltEnabled = ForsideSection.enabled(killSwitch, session.currentStudent),
+        ),
+    )
     val state: StateFlow<OverviewUiState> = _state.asStateFlow()
 
     private var eventsByDate: Map<LocalDate, List<ScheduleEvent>> = emptyMap()
@@ -65,6 +75,22 @@ class OverviewViewModel @Inject constructor(
 
     init {
         loadCachedSnapshot()
+        // A new remote config can switch the forside part off (or back on) while Skema is open.
+        viewModelScope.launch {
+            killSwitch.snapshot.collect { updateSectionGate() }
+        }
+    }
+
+    private fun forsideEnabled(): Boolean = _state.value.aktueltEnabled
+
+    /** Re-read the kill switch (rules also expire with time, so this runs on every visit). */
+    private fun updateSectionGate() {
+        val enabled = ForsideSection.enabled(killSwitch, session.currentStudent)
+        if (enabled == _state.value.aktueltEnabled) return
+        _state.update { it.copy(aktueltEnabled = enabled, aktueltLoading = false) }
+        if (!enabled) fetchJob?.cancel()
+        recompute()
+        if (enabled && !_state.value.collapsed) refreshForside(force = false)
     }
 
     private fun loadCachedSnapshot() {
@@ -76,6 +102,7 @@ class OverviewViewModel @Inject constructor(
     /** Skema became visible (or today's page appeared): re-read caches, maybe refresh forside. */
     fun onVisible() {
         _state.update { it.copy(collapsed = prefs.isCollapsed()) }
+        updateSectionGate()
         loadCachedSnapshot()
         recompute()
         if (!_state.value.collapsed) refreshForside(force = false)
@@ -100,7 +127,9 @@ class OverviewViewModel @Inject constructor(
         }
     }
 
-    fun retryAktuelt() = refreshForside(force = true)
+    fun retryAktuelt() {
+        if (forsideEnabled()) refreshForside(force = true) else recompute()
+    }
 
     /** A 'Brug for dig' row was tapped: hand it to the screen that owns it. */
     fun open(target: NeedsYouRanking.Target) {
@@ -119,6 +148,7 @@ class OverviewViewModel @Inject constructor(
 
     private fun refreshForside(force: Boolean) {
         if (session.currentStudent == null) return
+        if (!forsideEnabled()) return
         if (fetchJob?.isActive == true) return
         if (!force && forside.freshness() == CacheFreshness.FRESH && _state.value.aktueltLoaded) return
         fetchJob = viewModelScope.launch {
@@ -146,11 +176,12 @@ class OverviewViewModel @Inject constructor(
         recomputeJob?.cancel()
         recomputeJob = viewModelScope.launch {
             val events = eventsByDate
+            val useForside = forsideEnabled()
             val result = withContext(Dispatchers.IO) {
                 sources.collect(
                     now = LocalDateTime.now(),
                     eventsByDate = events,
-                    forside = forside.cached()?.page,
+                    forside = if (useForside) forside.cached()?.page else null,
                 )
             }
             _state.update { it.copy(needsYou = result.items, needsYouHasData = result.hasData) }

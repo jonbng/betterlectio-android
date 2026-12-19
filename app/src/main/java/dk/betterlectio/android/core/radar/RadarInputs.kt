@@ -3,6 +3,7 @@ package dk.betterlectio.android.core.radar
 import dk.betterlectio.android.feature.absence.AbsenceRegistration
 import dk.betterlectio.android.feature.absence.AbsenceTeamRow
 import dk.betterlectio.android.feature.assignments.AssignmentItem
+import dk.betterlectio.android.feature.forside.ForsidePage
 import dk.betterlectio.android.feature.grades.GradesReport
 import dk.betterlectio.android.feature.homework.HomeworkItem
 import dk.betterlectio.android.feature.schedule.ScheduleWeek
@@ -65,4 +66,26 @@ object RadarInputs {
         anchors = listOf("s_m_Content_Content_ExerciseGV"),
         contract = null,
     )
+
+    /**
+     * forside.aspx: the three cards the app reads, plus the was-non-empty guard for Aktuelt.
+     * [lastAktuel] is the Aktuelt count of the page we kept last time (null: none).
+     */
+    fun forside(page: ForsidePage, lastAktuel: Int?): RadarInput {
+        val aktuel = page.announcements.size
+        val lektier = page.homework.size
+        val opgaver = page.deadlines.size
+        return RadarInput(
+            layout = RadarLayout.FORSIDE,
+            rows = aktuel + lektier + opgaver,
+            emptyCheck = "forside_rows",
+            anchors = PageContracts.ForsideCard.entries.flatMap { listOf(it.island, it.block) },
+            counts = listOf(aktuel, lektier, opgaver),
+        ) { doc ->
+            firstFailure(
+                PageContracts.checkForside(doc, aktuel = aktuel, lektier = lektier, opgaver = opgaver),
+                PageContracts.forsideAktuelWasNonEmpty(doc, aktuel = aktuel, lastAktuel = lastAktuel),
+            )
+        }
+    }
 }

@@ -8,6 +8,9 @@ package dk.betterlectio.android.core.remoteconfig
  * modulregnskaber), and short Android-only names otherwise. `*` matches every key below.
  * Screens with no key (Mere root, settings, referral, Skift årgang) are never gated: they are
  * not parsed from a Lectio page.
+ *
+ * [SECTION_KEYS] name a part of a screen rather than a whole page: a rule hides just that part
+ * (no "Åbn i Lectio" screen), e.g. [FORSIDE] hides 'Aktuelt' in Skema's 'I dag' overview.
  */
 object RemotePageKeys {
     const val ALL = "*"
@@ -24,11 +27,19 @@ object RemotePageKeys {
     const val STUDIEPLAN = "studieplan"
     const val MODULREGNSKABER = "modulregnskaber"
     const val SPOERGESKEMA = "spoergeskema"
+    const val DOKUMENTER = "dokumenter"
 
+    /** forside.aspx, read for 'Aktuelt' (and the 'Brug for dig' islands) in Skema's 'I dag' overview. */
+    const val FORSIDE = "forside"
+
+    /** Keys of whole screens: a rule replaces the screen with the "Åbn i Lectio" fallback. */
     val ALL_KEYS: List<String> = listOf(
         SKEMA, BESKEDER, LEKTIER, OPGAVER, KARAKTERER, FRAVAER, FINDSKEMA, LOKALER,
-        STUDIEKORT, STUDIEPLAN, MODULREGNSKABER, SPOERGESKEMA,
+        STUDIEKORT, STUDIEPLAN, MODULREGNSKABER, SPOERGESKEMA, DOKUMENTER,
     )
+
+    /** Keys of a part of a screen: a rule hides only that part. */
+    val SECTION_KEYS: List<String> = listOf(FORSIDE)
 
     /** Extra rule keys that also match a page (the extension calls the schedule feature `schedule`). */
     private val ALIASES: Map<String, Set<String>> = mapOf(SKEMA to setOf("schedule"))
@@ -56,6 +67,7 @@ object RemotePageKeys {
         "PLANS" -> STUDIEPLAN
         "MODULE_STATS" -> MODULREGNSKABER
         "QUESTIONNAIRES" -> SPOERGESKEMA
+        "DOCUMENTS" -> DOKUMENTER
         else -> null // ROOT, TERM, SETTINGS, REFERRAL and anything new: never gated.
     }
 
@@ -77,6 +89,8 @@ object RemotePageKeys {
             STUDIEKORT -> elevId?.let { "Studiekort.aspx?elevid=$it" }
             STUDIEPLAN, MODULREGNSKABER -> "studieplan.aspx"
             SPOERGESKEMA -> "spoergeskema/spoergeskema_rapport.aspx"
+            DOKUMENTER -> elevId?.let { "DokumentOversigt.aspx?elevid=$it" }
+            FORSIDE -> "forside.aspx"
             else -> null
         }
     }

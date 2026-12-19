@@ -10,6 +10,7 @@ enum class RadarPage(val wire: String) {
     FRAVAER("fravaer"),
     LEKTIER("lektier"),
     OPGAVER("opgaver"),
+    FORSIDE("forside"),
 }
 
 /** A page layout the app parses. Wire names are the extension's guard keys. */
@@ -20,6 +21,7 @@ enum class RadarLayout(val page: RadarPage, val wire: String) {
     FRAVAER_AARSAGER(RadarPage.FRAVAER, "fravaer:aarsager"),
     LEKTIER(RadarPage.LEKTIER, "lektier"),
     OPGAVER(RadarPage.OPGAVER, "opgaver"),
+    FORSIDE(RadarPage.FORSIDE, "forside"),
     ;
 
     /** Check name of a parser exception on this layout, e.g. `fravaer_aarsager_parse`. */
@@ -100,9 +102,12 @@ data class ParserRunVerdict(
             RadarOutcome.SUSPECT_EMPTY -> true
             RadarOutcome.ERROR -> when (source) {
                 RadarSource.EXCEPTION -> true
-                // An empty failure, or any failed contract on a parse that found nothing
-                // while Lectio shows rows (e.g. grades without columns). Partial is not.
-                RadarSource.CONTRACT -> kind == HealthKind.EMPTY.wire || (rows == 0 && (nativeRows ?: 0) > 0)
+                // An empty failure, a part that had rows last time and vanished, or any failed
+                // contract on a parse that found nothing while Lectio shows rows (e.g. grades
+                // without columns). Partial is not.
+                RadarSource.CONTRACT -> kind == HealthKind.EMPTY.wire ||
+                    kind == HealthKind.WAS_NONEMPTY.wire ||
+                    (rows == 0 && (nativeRows ?: 0) > 0)
                 else -> false
             }
             else -> false

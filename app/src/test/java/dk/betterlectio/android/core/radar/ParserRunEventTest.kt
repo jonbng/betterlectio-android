@@ -20,9 +20,9 @@ class ParserRunEventTest {
     /** Every check name the radar can produce. A new one must be added here on purpose. */
     private val knownChecks = setOf(
         "skema_bricks", "skema_day", "karakterer_columns", "karakterer", "fravaer_holds",
-        "fravaer_records", "fravaer_missing_reasons",
+        "fravaer_records", "fravaer_missing_reasons", "forside_aktuel", "forside_lektier", "forside_opgaver",
     ) + RadarLayout.entries.map { it.threwCheck } +
-        setOf("skema_rows", "karakterer_rows", "fravaer_holds_rows", "fravaer_records_rows", "lektier_rows", "opgaver_rows")
+        setOf("skema_rows", "karakterer_rows", "fravaer_holds_rows", "fravaer_records_rows", "lektier_rows", "opgaver_rows", "forside_rows")
 
     private val kinds = HealthKind.entries.map { it.wire }.toSet() + ParserRunEvaluator.KIND_THREW
 

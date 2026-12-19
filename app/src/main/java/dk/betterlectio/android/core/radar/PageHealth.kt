@@ -13,6 +13,12 @@ enum class HealthKind(val wire: String) {
 
     /** A required part (columns, a field) is missing. */
     MISSING("missing"),
+
+    /**
+     * The last good parse had rows, this one has none, the parser's anchor is gone and Lectio
+     * still shows content: most likely a renamed island rather than a real empty page.
+     */
+    WAS_NONEMPTY("was_nonempty"),
 }
 
 /**

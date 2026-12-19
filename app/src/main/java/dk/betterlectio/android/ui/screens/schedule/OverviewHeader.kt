@@ -133,13 +133,16 @@ fun TodayOverviewHeader(
                         onShowAll = { showAllNeeds = true },
                         onRetry = onRetryAktuelt,
                     )
-                    Spacer(Modifier.height(16.dp))
-                    AktueltSection(
-                        state = state,
-                        onOpen = { openAnnouncement = it },
-                        onShowAll = { showAllAktuelt = true },
-                        onRetry = onRetryAktuelt,
-                    )
+                    // The remote kill switch can turn the forside part off: no 'Aktuelt' then.
+                    if (state.aktueltEnabled) {
+                        Spacer(Modifier.height(16.dp))
+                        AktueltSection(
+                            state = state,
+                            onOpen = { openAnnouncement = it },
+                            onShowAll = { showAllAktuelt = true },
+                            onRetry = onRetryAktuelt,
+                        )
+                    }
                 }
             }
         }
@@ -158,7 +161,7 @@ fun TodayOverviewHeader(
         }
     }
 
-    if (showAllAktuelt) {
+    if (showAllAktuelt && state.aktueltEnabled) {
         ModalBottomSheet(onDismissRequest = { showAllAktuelt = false }) {
             SheetColumn(title = stringResource(R.string.overview_aktuelt_title)) {
                 state.aktuelt.forEach { announcement ->

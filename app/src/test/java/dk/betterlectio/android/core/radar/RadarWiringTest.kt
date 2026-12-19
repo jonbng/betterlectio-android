@@ -23,6 +23,7 @@ class RadarWiringTest {
         "absence/AbsenceRepository.kt" to listOf("RadarLayout.FRAVAER_OVERSIGT", "RadarLayout.FRAVAER_AARSAGER"),
         "homework/HomeworkRepository.kt" to listOf("RadarLayout.LEKTIER"),
         "assignments/AssignmentRepository.kt" to listOf("RadarLayout.OPGAVER"),
+        "forside/ForsideRepository.kt" to listOf("RadarLayout.FORSIDE"),
     )
 
     @Test
