@@ -392,10 +392,6 @@
     <string name="private_event_add">Ny privat aftale</string>
     <string name="private_event_title">Privat aftale</string>
     <string name="private_event_name">Titel</string>
-    <string name="private_event_start_date">Startdato (dd/MM-yyyy)</string>
-    <string name="private_event_start_time">Starttid (HH:mm)</string>
-    <string name="private_event_end_date">Slutdato (dd/MM-yyyy)</string>
-    <string name="private_event_end_time">Sluttid (HH:mm)</string>
     <string name="private_event_note">Note</string>
     <string name="private_event_save">Gem aftale</string>
     <string name="private_event_title_required">Titel er påkrævet</string>
@@ -882,4 +878,8 @@
         <item quantity="one">%d ting</item>
         <item quantity="other">%d ting</item>
     </plurals>
+    <!-- Opgaver: detail loading / error -->
+    <string name="assignment_detail_loading_cd">Henter opgaven fra Lectio</string>
+    <string name="assignment_detail_failed">Kunne ikke hente opgaven</string>
+    <string name="assignment_detail_empty">Læreren har ikke lagt beskrivelse eller filer på opgaven.</string>
 </resources>

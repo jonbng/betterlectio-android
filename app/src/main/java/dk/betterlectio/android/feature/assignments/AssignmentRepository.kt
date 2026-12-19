@@ -84,10 +84,11 @@ class AssignmentRepository @Inject constructor(
             return AppResult.Success(AssignmentParser.parseDetail(cached.value, item, student.studentId, pageUrl))
         }
         return when (val res = client.get(path)) {
-            is AppResult.Failure -> AppResult.Success(
-                cached?.let { AssignmentParser.parseDetail(it.value, item, student.studentId, pageUrl) }
-                    ?: AssignmentDetail(item = item, description = item.note),
-            )
+            // An older copy beats nothing; without one, say so (the sheet shows 'Prøv igen')
+            // instead of passing off the overview row as an assignment with no description.
+            is AppResult.Failure -> cached
+                ?.let { AppResult.Success(AssignmentParser.parseDetail(it.value, item, student.studentId, pageUrl)) }
+                ?: res
             is AppResult.Success -> {
                 cache.put(cacheKey, res.data.body)
                 AppResult.Success(AssignmentParser.parseDetail(res.data.body, item, student.studentId, pageUrl))

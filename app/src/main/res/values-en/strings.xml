@@ -394,10 +394,6 @@
     <string name="private_event_add">New private event</string>
     <string name="private_event_title">Private event</string>
     <string name="private_event_name">Title</string>
-    <string name="private_event_start_date">Start date (dd/MM-yyyy)</string>
-    <string name="private_event_start_time">Start time (HH:mm)</string>
-    <string name="private_event_end_date">End date (dd/MM-yyyy)</string>
-    <string name="private_event_end_time">End time (HH:mm)</string>
     <string name="private_event_note">Note</string>
     <string name="private_event_save">Save event</string>
     <string name="private_event_title_required">Title is required</string>
@@ -884,4 +880,8 @@
         <item quantity="one">%d item</item>
         <item quantity="other">%d items</item>
     </plurals>
+    <!-- Opgaver: detail loading / error -->
+    <string name="assignment_detail_loading_cd">Loading the assignment from Lectio</string>
+    <string name="assignment_detail_failed">Couldn\'t load the assignment</string>
+    <string name="assignment_detail_empty">The teacher hasn\'t added a description or files.</string>
 </resources>

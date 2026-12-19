@@ -61,6 +61,15 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import dk.betterlectio.android.core.i18n.asString
+import dk.betterlectio.android.core.i18n.toUiText
+import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.R
 import dk.betterlectio.android.feature.assignments.AssignmentDetail
 import dk.betterlectio.android.feature.assignments.AssignmentFilter
@@ -105,7 +114,10 @@ fun AssignmentsScreen(
             Box(Modifier.fillMaxHeight(0.92f)) {
                 AssignmentDetailPane(
                     detail = detail,
+                    loading = state.detailLoading,
+                    error = state.detailError,
                     lectioUrl = remember(detail.item.id) { viewModel.lectioUrl(detail.item) },
+                    onRetry = viewModel::retryDetail,
                     onBack = viewModel::closeDetail,
                 )
             }
@@ -336,7 +348,12 @@ private fun AssignmentCard(item: AssignmentItem, onClick: () -> Unit) {
 @Composable
 private fun AssignmentDetailPane(
     detail: AssignmentDetail,
+    /** The full page is still loading: [detail] is only the overview row. */
+    loading: Boolean,
+    /** The full page could not be loaded (the overview row is still shown). */
+    error: AppError?,
     lectioUrl: String?,
+    onRetry: () -> Unit,
     onBack: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -361,17 +378,30 @@ private fun AssignmentDetailPane(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.assignment_detail_title)) },
-                actions = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = stringResource(R.string.action_close),
+            Column {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.assignment_detail_title)) },
+                    actions = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = stringResource(R.string.action_close),
+                            )
+                        }
+                    },
+                )
+                // Same height either way, so the sheet doesn't jump when the page arrives.
+                Box(Modifier.fillMaxWidth().height(4.dp)) {
+                    if (loading) {
+                        val loadingLabel = stringResource(R.string.assignment_detail_loading_cd)
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { contentDescription = loadingLabel },
                         )
                     }
-                },
-            )
+                }
+            }
         },
     ) { padding ->
         Column(
@@ -528,122 +558,187 @@ private fun AssignmentDetailPane(
                     modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp),
                 )
             }
-            if (detail.responsible.isNotBlank() || detail.grading.isNotBlank()) {
-                DetailSection(stringResource(R.string.label_status)) {
-                    if (detail.responsible.isNotBlank()) {
-                        DetailMetaLine(stringResource(R.string.label_teacher), detail.responsible)
-                    }
-                    if (detail.grading.isNotBlank()) {
-                        DetailMetaLine(stringResource(R.string.label_grading), detail.grading)
+            if (error != null) {
+                DetailLoadError(error = error, onRetry = onRetry)
+            }
+            // While the page loads, the overview row is all we have: show nothing below rather
+            // than sections that look empty.
+            if (!loading) {
+                if (detail.responsible.isNotBlank() || detail.grading.isNotBlank()) {
+                    DetailSection(stringResource(R.string.label_status)) {
+                        if (detail.responsible.isNotBlank()) {
+                            DetailMetaLine(stringResource(R.string.label_teacher), detail.responsible)
+                        }
+                        if (detail.grading.isNotBlank()) {
+                            DetailMetaLine(stringResource(R.string.label_grading), detail.grading)
+                        }
                     }
                 }
-            }
-            if (detail.description.isNotBlank()) {
-                DetailSection(stringResource(R.string.assignment_description)) {
-                    Text(detail.description, style = MaterialTheme.typography.bodyLarge)
-                }
-            }
-            val grade = detail.studentGrade?.takeIf { it.isNotBlank() }
-                ?: detail.item.grade?.takeIf { it.isNotBlank() }
-            val gradeNote = detail.studentGradeNote?.takeIf { it.isNotBlank() }
-                ?: detail.item.gradeNote?.takeIf { it.isNotBlank() }
-            if (grade != null || gradeNote != null) {
-                DetailSection(stringResource(R.string.assignment_grade)) {
-                    grade?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    gradeNote?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                if (detail.description.isNotBlank()) {
+                    DetailSection(stringResource(R.string.assignment_description)) {
+                        Text(detail.description, style = MaterialTheme.typography.bodyLarge)
                     }
                 }
-            }
-            if (detail.files.isNotEmpty()) {
-                DetailSection(stringResource(R.string.assignment_files)) {
-                    detail.files.distinctBy { it.second }.forEach { (name, url) ->
-                        AttachmentRow(
-                            name = name,
-                            url = url,
-                            isFileHint = true,
-                            snackbarHostState = snackbarHostState,
-                        )
+                val grade = detail.studentGrade?.takeIf { it.isNotBlank() }
+                    ?: detail.item.grade?.takeIf { it.isNotBlank() }
+                val gradeNote = detail.studentGradeNote?.takeIf { it.isNotBlank() }
+                    ?: detail.item.gradeNote?.takeIf { it.isNotBlank() }
+                if (grade != null || gradeNote != null) {
+                    DetailSection(stringResource(R.string.assignment_grade)) {
+                        grade?.let {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        gradeNote?.let {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
-            }
-            if (detail.submissions.isNotEmpty()) {
-                DetailSection(stringResource(R.string.assignment_submissions)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        detail.submissions.forEach { submission ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            ) {
-                                Column(Modifier.padding(12.dp)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(
-                                            submission.user.ifBlank { submission.timestamp },
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        if (submission.isTeacher) {
-                                            StatusChip(
-                                                text = stringResource(R.string.assignment_entry_teacher),
-                                                color = MaterialTheme.colorScheme.tertiary,
+                if (detail.files.isNotEmpty()) {
+                    DetailSection(stringResource(R.string.assignment_files)) {
+                        detail.files.distinctBy { it.second }.forEach { (name, url) ->
+                            AttachmentRow(
+                                name = name,
+                                url = url,
+                                isFileHint = true,
+                                snackbarHostState = snackbarHostState,
+                            )
+                        }
+                    }
+                }
+                if (detail.submissions.isNotEmpty()) {
+                    DetailSection(stringResource(R.string.assignment_submissions)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            detail.submissions.forEach { submission ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                ) {
+                                    Column(Modifier.padding(12.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text(
+                                                submission.user.ifBlank { submission.timestamp },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            if (submission.isTeacher) {
+                                                StatusChip(
+                                                    text = stringResource(R.string.assignment_entry_teacher),
+                                                    color = MaterialTheme.colorScheme.tertiary,
+                                                )
+                                            }
+                                        }
+                                        if (submission.timestamp.isNotBlank() && submission.user.isNotBlank()) {
+                                            Text(
+                                                submission.timestamp,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
-                                    }
-                                    if (submission.timestamp.isNotBlank() && submission.user.isNotBlank()) {
-                                        Text(
-                                            submission.timestamp,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    submission.comment?.takeIf { it.isNotBlank() }?.let {
-                                        Text(
-                                            it,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            modifier = Modifier.padding(top = 6.dp),
-                                        )
-                                    }
-                                    val documentUrl = submission.documentUrl
-                                    if (documentUrl.isNullOrBlank()) {
-                                        // A named document Lectio serves only via script: show the
-                                        // name so the student at least sees it was handed in.
-                                        submission.documentName?.takeIf { it.isNotBlank() }?.let {
+                                        submission.comment?.takeIf { it.isNotBlank() }?.let {
                                             Text(
                                                 it,
                                                 style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.padding(top = 6.dp),
                                             )
                                         }
-                                    } else {
-                                        AttachmentRow(
-                                            name = submission.documentName.orEmpty()
-                                                .ifBlank { stringResource(R.string.assignment_files) },
-                                            url = documentUrl,
-                                            isFileHint = true,
-                                            snackbarHostState = snackbarHostState,
-                                        )
+                                        val documentUrl = submission.documentUrl
+                                        if (documentUrl.isNullOrBlank()) {
+                                            // A named document Lectio serves only via script: show the
+                                            // name so the student at least sees it was handed in.
+                                            submission.documentName?.takeIf { it.isNotBlank() }?.let {
+                                                Text(
+                                                    it,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(top = 6.dp),
+                                                )
+                                            }
+                                        } else {
+                                            AttachmentRow(
+                                                name = submission.documentName.orEmpty()
+                                                    .ifBlank { stringResource(R.string.assignment_files) },
+                                                url = documentUrl,
+                                                isFileHint = true,
+                                                snackbarHostState = snackbarHostState,
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+                val nothingMore = detail.description.isBlank() && detail.files.isEmpty() &&
+                    detail.submissions.isEmpty() && grade == null && gradeNote == null &&
+                    detail.responsible.isBlank() && detail.grading.isBlank()
+                if (error == null && nothingMore) {
+                    Text(
+                        stringResource(R.string.assignment_detail_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 20.dp, start = 4.dp, end = 4.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 'Kunne ikke hente opgaven' with the reason and [Prøv igen], inline in the sheet. */
+@Composable
+private fun DetailLoadError(error: AppError, onRetry: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 16.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Outlined.ErrorOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(20.dp),
+            )
+            Column(
+                Modifier
+                    .weight(1f)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    stringResource(R.string.assignment_detail_failed),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                Text(
+                    error.toUiText().asString(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f),
+                )
+            }
+            TextButton(onClick = onRetry) {
+                Text(
+                    stringResource(R.string.action_retry),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
             }
         }
     }

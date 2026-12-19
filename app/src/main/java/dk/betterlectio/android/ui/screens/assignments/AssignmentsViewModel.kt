@@ -29,9 +29,48 @@ data class AssignmentsUiState(
     val items: List<AssignmentItem> = emptyList(),
     val filtered: List<AssignmentItem> = emptyList(),
     val filter: AssignmentFilter = AssignmentFilter.ALL,
+    /** The open assignment: the overview row at first, the full page once it has loaded. */
     val detail: AssignmentDetail? = null,
+    /** The open assignment's page is loading (only about [detail], never the list). */
+    val detailLoading: Boolean = false,
+    /** The open assignment's page could not be loaded. Never set for the list (see [error]). */
+    val detailError: AppError? = null,
+    /** The list failed to load. Never set by the detail sheet. */
     val error: AppError? = null,
 )
+
+/**
+ * State changes of the detail sheet, kept pure so their rules are unit-tested: the overview
+ * row stays visible while loading and after a failure, a result for an assignment that is no
+ * longer open is dropped, and nothing here ever touches the list's [AssignmentsUiState.error]
+ * or [AssignmentsUiState.loading].
+ */
+internal object AssignmentDetailStates {
+    fun opening(state: AssignmentsUiState, item: AssignmentItem): AssignmentsUiState = state.copy(
+        // Reopening / retrying the same assignment keeps what is already on screen.
+        detail = state.detail?.takeIf { it.item.id == item.id } ?: AssignmentDetail(item),
+        detailLoading = true,
+        detailError = null,
+    )
+
+    fun loaded(state: AssignmentsUiState, item: AssignmentItem, result: AppResult<AssignmentDetail>): AssignmentsUiState {
+        val current = state.detail ?: return state // closed meanwhile
+        if (current.item.id != item.id) return state // another assignment opened meanwhile
+        return when (result) {
+            is AppResult.Success -> state.copy(detail = result.data, detailLoading = false, detailError = null)
+            is AppResult.Failure -> state.copy(
+                // Show what the list already knew (Lectio's own note), plus the error row.
+                detail = current.takeIf { it.description.isNotBlank() || it.files.isNotEmpty() }
+                    ?: AssignmentDetail(item = item, description = item.note),
+                detailLoading = false,
+                detailError = result.error,
+            )
+        }
+    }
+
+    fun closed(state: AssignmentsUiState): AssignmentsUiState =
+        state.copy(detail = null, detailLoading = false, detailError = null)
+}
 
 @HiltViewModel
 class AssignmentsViewModel @Inject constructor(
@@ -134,16 +173,22 @@ class AssignmentsViewModel @Inject constructor(
             event = "assignment_detail_viewed",
             properties = mapOf("assignment_status" to item.status),
         )
+        loadDetail(item, forceRefresh = false)
+    }
+
+    /** [Prøv igen] in the sheet: load the open assignment again, straight from Lectio. */
+    fun retryDetail() {
+        val item = _state.value.detail?.item ?: return
+        loadDetail(item, forceRefresh = true)
+    }
+
+    private fun loadDetail(item: AssignmentItem, forceRefresh: Boolean) {
         detailJob?.cancel()
+        // Open immediately with the overview row while the full page loads.
+        _state.update { AssignmentDetailStates.opening(it, item) }
         detailJob = viewModelScope.launch {
-            // Open immediately with overview data while the richer detail refreshes.
-            _state.update { it.copy(loading = true, detail = AssignmentDetail(item)) }
-            when (val res = repository.loadDetail(item)) {
-                is AppResult.Success -> _state.update { it.copy(loading = false, detail = res.data) }
-                is AppResult.Failure -> _state.update {
-                    it.copy(loading = false, detail = AssignmentDetail(item), error = res.error)
-                }
-            }
+            val res = repository.loadDetail(item, forceRefresh = forceRefresh)
+            _state.update { AssignmentDetailStates.loaded(it, item, res) }
         }
     }
 
@@ -153,6 +198,6 @@ class AssignmentsViewModel @Inject constructor(
     fun closeDetail() {
         detailJob?.cancel()
         detailJob = null
-        _state.update { it.copy(detail = null, loading = false) }
+        _state.update { AssignmentDetailStates.closed(it) }
     }
 }
