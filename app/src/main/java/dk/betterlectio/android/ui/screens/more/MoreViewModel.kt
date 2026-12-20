@@ -350,6 +350,10 @@ class MoreViewModel @Inject constructor(
     fun back() {
         val s = _state.value
         when {
+            // Opened from Søg: back goes to Søg, not to Indstillinger or the Mere menu.
+            s.returnToSearch &&
+                (s.destination == MoreDestination.SUBJECT_COLORS || s.destination == MoreDestination.NOTIF_HISTORY) ->
+                returnToSearch()
             s.destination == MoreDestination.NOTIF_HISTORY && !notifHistoryFromSettings ->
                 _state.update { it.copy(destination = MoreDestination.ROOT, error = null) }
             s.destination == MoreDestination.SUBJECT_COLORS || s.destination == MoreDestination.NOTIF_HISTORY ->
@@ -369,20 +373,23 @@ class MoreViewModel @Inject constructor(
             s.directoryParent != null -> _state.update {
                 it.copy(directoryParent = null, directoryMembers = emptyList(), error = null)
             }
-            s.returnToSearch && !(s.destination == MoreDestination.DIRECTORY && s.search.active) -> {
-                _state.update {
-                    it.copy(
-                        destination = MoreDestination.DIRECTORY,
-                        search = it.search.copy(active = true),
-                        returnToSearch = false,
-                        loading = false,
-                        error = null,
-                    )
-                }
-                buildSearchIndex()
-            }
+            s.returnToSearch && !(s.destination == MoreDestination.DIRECTORY && s.search.active) ->
+                returnToSearch()
             else -> _state.update { it.copy(destination = MoreDestination.ROOT, error = null) }
         }
+    }
+
+    private fun returnToSearch() {
+        _state.update {
+            it.copy(
+                destination = MoreDestination.DIRECTORY,
+                search = it.search.copy(active = true),
+                returnToSearch = false,
+                loading = false,
+                error = null,
+            )
+        }
+        buildSearchIndex()
     }
 
     /** A one-shot request from another tab (taken once by the Mere host, see [MoreRequests]). */
