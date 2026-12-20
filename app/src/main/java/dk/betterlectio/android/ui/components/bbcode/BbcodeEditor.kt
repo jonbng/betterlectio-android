@@ -89,7 +89,8 @@ fun BbcodeEditor(
     val currentOnFocusChanged by rememberUpdatedState(onFocusChanged)
 
     var editTextRef by remember { mutableStateOf<EditText?>(null) }
-    var lastExported by remember { mutableStateOf(value) }
+    // Our own emits not yet echoed back by the parent (see BbcodeEchoTracker).
+    val echoTracker = remember { BbcodeEchoTracker() }
     var boldActive by remember { mutableStateOf(false) }
     var italicActive by remember { mutableStateOf(false) }
     var underlineActive by remember { mutableStateOf(false) }
@@ -121,17 +122,21 @@ fun BbcodeEditor(
 
     fun emitFrom(edit: EditText) {
         val bb = BbcodeSpannable.spannableToBbcode(edit.text ?: "")
-        lastExported = bb
+        echoTracker.emitted(bb)
         onValueChange(bb)
         refreshActiveFromSelection(edit)
     }
 
-    // Parent reset (open compose / clear) — not our own echo.
+    // Only a real parent reset (open compose, clear after send, restore draft, signature)
+    // rewrites the EditText. Stale echoes of our own earlier emits are ignored, otherwise a
+    // typing burst that outruns recomposition loses the newer keystrokes.
     LaunchedEffect(value, linkColor) {
-        if (value == lastExported) return@LaunchedEffect
         editTextRef?.let { edit ->
+            val editorNow = BbcodeSpannable.spannableToBbcode(edit.text ?: "")
+            if (echoTracker.onParentValue(value, editorNow) != BbcodeEchoTracker.Decision.Reset) {
+                return@LaunchedEffect
+            }
             BbcodeSpannable.setFromBbcode(edit, value, linkColor)
-            lastExported = value
             pendingBold = false
             pendingItalic = false
             pendingUnderline = false
@@ -249,7 +254,6 @@ fun BbcodeEditor(
                     overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
                     setOnFocusChangeListener { _, hasFocus -> currentOnFocusChanged(hasFocus) }
                     BbcodeSpannable.setFromBbcode(this, value, linkColor)
-                    lastExported = value
 
                     addTextChangedListener(object : TextWatcher {
                         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -275,8 +279,8 @@ fun BbcodeEditor(
                         }
                         override fun afterTextChanged(s: Editable?) {
                             val bb = BbcodeSpannable.spannableToBbcode(s ?: "")
-                            if (bb != lastExported) {
-                                lastExported = bb
+                            if (bb != echoTracker.lastEmitted) {
+                                echoTracker.emitted(bb)
                                 onValueChange(bb)
                             }
                         }
