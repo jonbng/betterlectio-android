@@ -106,6 +106,7 @@ object DemoData {
                     id = "demo-$year-$week-$offset-${l.module}",
                     title = l.title,
                     team = l.team,
+                    holdId = "HE_DEMO_" + l.team.replace(" ", ""),
                     teacher = l.teacher,
                     room = l.room,
                     status = l.status,

@@ -125,6 +125,7 @@ object ScheduleParser {
             title = parsed.title,
             activityTitle = parsed.activityTitle,
             team = parsed.holdName.orEmpty(),
+            holdId = extractHoldId(brick),
             teacher = parsed.teacher,
             teacherId = teacherId,
             room = parsed.room,
@@ -278,6 +279,12 @@ object ScheduleParser {
         val hex = digest.take(16).joinToString("") { b -> "%02x".format(b) }
         return "AD$hex"
     }
+
+    /** First `HE…` context card in the brick: the hold the lesson belongs to. */
+    private fun extractHoldId(brick: Element): String? =
+        brick.select("[data-lectiocontextcard]")
+            .map { it.attr("data-lectiocontextcard") }
+            .firstOrNull { it.startsWith("HE") && it.length > 2 }
 
     private fun extractTeacherId(brick: Element): String? {
         val card = brick.attr("data-lectiocontextcard")

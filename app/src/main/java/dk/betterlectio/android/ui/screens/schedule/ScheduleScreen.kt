@@ -13,14 +13,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.layout.size
@@ -46,7 +52,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +64,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -72,7 +85,9 @@ import dk.betterlectio.android.feature.directory.DirectoryEntityKind
 import dk.betterlectio.android.feature.live.LiveLessonBoundary
 import dk.betterlectio.android.feature.schedule.EventStatus
 import dk.betterlectio.android.feature.schedule.LessonParticipant
+import dk.betterlectio.android.feature.schedule.PrivateEventIds
 import dk.betterlectio.android.feature.schedule.ScheduleEvent
+import dk.betterlectio.android.feature.schedule.ScheduleQuickWins
 import dk.betterlectio.android.feature.schedule.lessonActivitySubtitle
 import dk.betterlectio.android.feature.schedule.statusLabelText
 import dk.betterlectio.android.feature.schedule.timeLabelText
@@ -92,8 +107,10 @@ import dk.betterlectio.android.ui.components.PersonAvatar
 import dk.betterlectio.android.ui.components.StatusChip
 import dk.betterlectio.android.ui.theme.BetterLectioThemeExtras
 import kotlinx.coroutines.delay
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.time.format.TextStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -178,6 +195,8 @@ fun ScheduleScreen(
         viewModel.consumeSnackbar()
     }
 
+    var showGoToDate by rememberSaveable { mutableStateOf(false) }
+
     // The 'I dag' overview shows now/next itself, so the slim live header steps aside.
     val overviewOnScreen = state.selectedDate == today && !overviewState.collapsed
 
@@ -186,8 +205,24 @@ fun ScheduleScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(stringResource(R.string.tab_schedule))
+                    // Tap the title to jump to any date.
+                    Column(
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(
+                                onClickLabel = stringResource(R.string.schedule_qw_goto_click_label),
+                                role = Role.Button,
+                            ) { showGoToDate = true }
+                            .padding(end = 8.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.tab_schedule))
+                            Icon(
+                                Icons.Filled.ArrowDropDown,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Text(
                             subtitle,
                             style = MaterialTheme.typography.labelMedium,
@@ -300,11 +335,34 @@ fun ScheduleScreen(
                                 ?: emptyList()
 
                             val isToday = date == LocalDate.now()
+                            // 'Næste skoledag' on an empty day, or today once it's over. Only on
+                            // loaded days, so an unloaded week never claims there's no school.
+                            val wantsNextDay = date in state.eventsByDate &&
+                                remember(events, date, now) { ScheduleQuickWins.showsNextSchoolDay(events, date, now) }
+                            val nextDay = if (wantsNextDay) {
+                                remember(state.eventsByDate, date) {
+                                    ScheduleQuickWins.nextSchoolDay(state.eventsByDate, date)
+                                }
+                            } else {
+                                null
+                            }
+                            if (nextDay is ScheduleQuickWins.NextSchoolDay.NotLoaded) {
+                                LaunchedEffect(nextDay.date, state.loading) { viewModel.lookAhead(nextDay.date) }
+                            }
                             DayPageContent(
                                 date = date,
                                 events = events,
                                 calendarStyle = calendarStyle,
                                 viewModel = viewModel,
+                                nextDayLine = when (nextDay) {
+                                    is ScheduleQuickWins.NextSchoolDay.Found -> {
+                                        { NextSchoolDayLine(nextDay, viewModel::displayTitle, viewModel::openNextSchoolDay) }
+                                    }
+                                    ScheduleQuickWins.NextSchoolDay.None -> {
+                                        { NoSchoolDaysLine() }
+                                    }
+                                    else -> null
+                                },
                                 header = if (isToday) {
                                     {
                                         TodayOverviewHeader(
@@ -339,12 +397,14 @@ fun ScheduleScreen(
             EventStatus.NORMAL -> extended.statusNormal
         }
         val sheetSnackbar = remember { SnackbarHostState() }
+        // ‹ Forrige / Næste › swaps the lesson in place: start the new one at the top.
+        val sheetScroll = remember(event.id) { ScrollState(0) }
         ModalBottomSheet(onDismissRequest = { viewModel.selectEvent(null) }) {
             Box(Modifier.fillMaxWidth()) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(sheetScroll),
             ) {
                 DetailSheetPadding {
                     val sheetTitle = viewModel.displayTitle(event)
@@ -370,6 +430,18 @@ fun ScheduleScreen(
                         thickness = 3.dp,
                         color = accent,
                     )
+
+                    // Not for private appointments: they have no hold.
+                    if (!PrivateEventIds.isPrivateEvent(event) && !viewModel.canDeleteEvent(event)) {
+                        HoldNeighbourRow(
+                            event = event,
+                            eventsByDate = state.eventsByDate,
+                            loading = state.loading,
+                            displayTitle = viewModel::displayTitle,
+                            onLookAhead = viewModel::lookAhead,
+                            onOpen = viewModel::openHoldNeighbour,
+                        )
+                    }
 
                     if (state.detailLoading) {
                         Spacer(Modifier.height(24.dp))
@@ -563,6 +635,17 @@ fun ScheduleScreen(
         }
     }
 
+    if (showGoToDate) {
+        GoToDateDialog(
+            initial = state.selectedDate,
+            onDismiss = { showGoToDate = false },
+            onPick = { date ->
+                showGoToDate = false
+                viewModel.goToDate(date)
+            },
+        )
+    }
+
     state.privateForm?.let { form ->
         PrivateEventSheet(
             form = form,
@@ -660,6 +743,7 @@ private fun DayPageContent(
     calendarStyle: CalendarStyle,
     viewModel: ScheduleViewModel,
     header: (@Composable () -> Unit)? = null,
+    nextDayLine: (@Composable () -> Unit)? = null,
 ) {
     if (calendarStyle == CalendarStyle.PROFESSIONAL) {
         TimelineDayView(
@@ -670,6 +754,8 @@ private fun DayPageContent(
             onEventClick = { viewModel.selectEvent(it) },
             modifier = Modifier.fillMaxSize(),
             header = header,
+            showFreePeriods = true,
+            nextDayLine = nextDayLine,
         )
     } else {
         StandardDayList(
@@ -679,7 +765,175 @@ private fun DayPageContent(
             onEventClick = { viewModel.selectEvent(it) },
             modifier = Modifier.fillMaxSize(),
             header = header,
+            freePeriodsDate = date,
+            nextDayLine = nextDayLine,
         )
+    }
+}
+
+// ── Skema quick wins ─────────────────────────────────────────────────────────
+
+/** 'Gå til dato': Material's DatePicker works in UTC midnight millis (as in PrivateEventSheet). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GoToDateDialog(
+    initial: LocalDate,
+    onDismiss: () -> Unit,
+    onPick: (LocalDate) -> Unit,
+) {
+    val state = rememberDatePickerState(
+        initialSelectedDateMillis = initial.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli(),
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    state.selectedDateMillis?.let { millis ->
+                        onPick(Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate())
+                    } ?: onDismiss()
+                },
+            ) { Text(stringResource(R.string.schedule_qw_goto_confirm)) }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { onPick(LocalDate.now()) }) {
+                    Text(stringResource(R.string.schedule_qw_goto_today))
+                }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+            }
+        },
+    ) {
+        DatePicker(
+            state = state,
+            title = {
+                Text(
+                    stringResource(R.string.schedule_qw_goto_title),
+                    modifier = Modifier.padding(start = 24.dp, end = 12.dp, top = 16.dp),
+                )
+            },
+        )
+    }
+}
+
+/** "Næste skoledag: mandag 4. januar · Matematik kl. 8.10"; tap opens that day. */
+@Composable
+private fun NextSchoolDayLine(
+    next: ScheduleQuickWins.NextSchoolDay.Found,
+    displayTitle: (ScheduleEvent) -> String,
+    onOpen: (LocalDate) -> Unit,
+) {
+    val label = stringResource(
+        R.string.schedule_qw_next_day,
+        quickLongDate(next.date),
+        displayTitle(next.firstLesson),
+        quickClock(next.firstLesson.start!!),
+    )
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f))
+            .clickable(role = Role.Button) { onOpen(next.date) }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Outlined.EventAvailable,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+    }
+}
+
+@Composable
+private fun NoSchoolDaysLine() {
+    Text(
+        stringResource(R.string.schedule_qw_next_day_none),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+}
+
+/**
+ * "‹ Forrige Matematik · tir. 15/12" / "Næste · fre. 8/1 ›": the lessons around this one on
+ * the same hold. Looks through loaded weeks, then loads up to
+ * [ScheduleQuickWins.LOOK_AHEAD_DAYS] days each way (one low-priority week at a time).
+ */
+@Composable
+private fun HoldNeighbourRow(
+    event: ScheduleEvent,
+    eventsByDate: Map<LocalDate, List<ScheduleEvent>>,
+    loading: Boolean,
+    displayTitle: (ScheduleEvent) -> String,
+    onLookAhead: (LocalDate) -> Unit,
+    onOpen: (ScheduleEvent, String) -> Unit,
+) {
+    if (event.holdId.isNullOrBlank() || event.start == null) return
+    val all = remember(eventsByDate) { eventsByDate.values.flatten() }
+    val neighbours = remember(event, all) { ScheduleQuickWins.sameHoldNeighbours(all, event) }
+    val loadedDays = eventsByDate.keys
+    LaunchedEffect(event.id, neighbours, loading, loadedDays) {
+        val back = event.date.minusDays(ScheduleQuickWins.LOOK_AHEAD_DAYS)
+        val ahead = event.date.plusDays(ScheduleQuickWins.LOOK_AHEAD_DAYS)
+        val backLimit = neighbours.previous?.date?.takeIf { it.isAfter(back) } ?: back
+        val aheadLimit = neighbours.next?.date?.takeIf { it.isBefore(ahead) } ?: ahead
+        ScheduleQuickWins.firstUnloaded(loadedDays, event.date, backLimit)?.let(onLookAhead)
+        ScheduleQuickWins.firstUnloaded(loadedDays, event.date, aheadLimit)?.let(onLookAhead)
+    }
+    val previous = neighbours.previous
+    val next = neighbours.next
+    if (previous == null && next == null) return
+
+    Spacer(Modifier.height(8.dp))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            previous?.let { p ->
+                val name = displayTitle(p)
+                val spoken = stringResource(R.string.schedule_qw_prev_a11y, name, quickLongDate(p.date))
+                TextButton(
+                    onClick = { onOpen(p, "previous") },
+                    modifier = Modifier.semantics { contentDescription = spoken },
+                ) {
+                    Text(
+                        stringResource(R.string.schedule_qw_prev, name, quickShortDate(p.date)),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 2,
+                        modifier = Modifier.clearAndSetSemantics {},
+                    )
+                }
+            }
+        }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            next?.let { n ->
+                val spoken = stringResource(R.string.schedule_qw_next_a11y, displayTitle(n), quickLongDate(n.date))
+                TextButton(
+                    onClick = { onOpen(n, "next") },
+                    modifier = Modifier.semantics { contentDescription = spoken },
+                ) {
+                    Text(
+                        stringResource(R.string.schedule_qw_next, quickShortDate(n.date)),
+                        style = MaterialTheme.typography.labelLarge,
+                        textAlign = TextAlign.End,
+                        maxLines = 2,
+                        modifier = Modifier.clearAndSetSemantics {},
+                    )
+                }
+            }
+        }
     }
 }
 
