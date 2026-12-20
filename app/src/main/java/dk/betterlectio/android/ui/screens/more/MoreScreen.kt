@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -21,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -71,7 +73,8 @@ fun MoreScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val haptics = LocalHapticFeedback.current
-    val listState = rememberLazyListState()
+    // The menu keeps its own position so back from a sub-page lands where the student was.
+    val rootListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var showExtensionInvite by remember { mutableStateOf(false) }
     var showProfilePictureEditor by remember { mutableStateOf(false) }
@@ -116,6 +119,11 @@ fun MoreScreen(
         state.personEntity != null ||
         state.planDetail != null ||
         state.roomEntity != null
+    // Every sub-page (and each open grade detail) gets a fresh list that opens at the top.
+    val pageListState = rememberSaveable(
+        moreListKey(state.destination, state.gradeDetail?.row?.let(::gradeDetailListKey)),
+        saver = LazyListState.Saver,
+    ) { LazyListState() }
     // Dokumenter keeps its own folder stack: back walks one folder up before leaving it.
     val documentsViewModel: DocumentsViewModel? =
         if (state.destination == MoreDestination.DOCUMENTS) hiltViewModel() else null
@@ -134,7 +142,7 @@ fun MoreScreen(
     LaunchedEffect(scrollToTopToken) {
         if (scrollToTopToken > 0 && classToOpen == null && shouldResetToRoot(scrollToTopToken)) {
             viewModel.popToRoot()
-            listState.animateScrollToItem(0)
+            rootListState.animateScrollToItem(0)
         }
     }
 
@@ -207,7 +215,7 @@ fun MoreScreen(
         when (state.destination) {
             MoreDestination.ROOT -> MoreRoot(
                 padding = padding,
-                listState = listState,
+                listState = rootListState,
                 studentName = state.student?.name ?: state.student?.studentId.orEmpty(),
                 classLabel = state.student?.classLabel,
                 photoUrl = state.profilePhotoUrl,
@@ -231,7 +239,7 @@ fun MoreScreen(
                 } else if (state.gradeDetail != null) {
                     GradesDetailContent(
                         detail = state.gradeDetail!!,
-                        listState = listState,
+                        listState = pageListState,
                         modifier = Modifier.padding(padding),
                     )
                 } else {
@@ -240,7 +248,7 @@ fun MoreScreen(
                         selectedColumnKey = state.selectedGradeColumnKey,
                         onSelectColumn = viewModel::setGradeColumnKey,
                         onOpenDetail = viewModel::openGradeDetail,
-                        listState = listState,
+                        listState = pageListState,
                         modifier = Modifier.padding(padding),
                     )
                 }
@@ -267,33 +275,33 @@ fun MoreScreen(
                 state = state,
                 viewModel = viewModel,
                 calendarStyle = calendarStyle,
-                listState = listState,
+                listState = pageListState,
                 onComposeToPerson = onComposeToPerson,
                 previewDirectoryPersonPhoto = { previewDirectoryPersonPhoto(it) },
                 modifier = Modifier.padding(padding),
             )
-            MoreDestination.ROOMS -> RoomsContent(state, viewModel, listState, padding)
+            MoreDestination.ROOMS -> RoomsContent(state, viewModel, pageListState, padding)
             MoreDestination.STUDIEKORT -> StudiekortContent(
                 state = state,
                 padding = padding,
                 onEditProfilePicture = { showProfilePictureEditor = true },
                 onRetry = viewModel::retry,
             )
-            MoreDestination.PLANS -> PlansContent(state, viewModel, listState, padding)
+            MoreDestination.PLANS -> PlansContent(state, viewModel, pageListState, padding)
             MoreDestination.QUESTIONNAIRES -> QuestionnairesContent(
                 modifier = Modifier.padding(padding),
             )
-            MoreDestination.MODULE_STATS -> ModuleStatsContent(state, listState, padding, viewModel::retry)
-            MoreDestination.TERM -> TermContent(state, viewModel, listState, padding)
+            MoreDestination.MODULE_STATS -> ModuleStatsContent(state, pageListState, padding, viewModel::retry)
+            MoreDestination.TERM -> TermContent(state, viewModel, pageListState, padding)
             MoreDestination.SETTINGS -> SettingsContent(
                 state = state,
                 viewModel = viewModel,
-                listState = listState,
+                listState = pageListState,
                 padding = padding,
                 onOpenExtensionInvite = { showExtensionInvite = true },
             )
-            MoreDestination.SUBJECT_COLORS -> SubjectColorsContent(viewModel, listState, padding)
-            MoreDestination.NOTIF_HISTORY -> NotificationHistoryContent(viewModel, listState, padding)
+            MoreDestination.SUBJECT_COLORS -> SubjectColorsContent(viewModel, pageListState, padding)
+            MoreDestination.NOTIF_HISTORY -> NotificationHistoryContent(viewModel, pageListState, padding)
             MoreDestination.DOCUMENTS -> DocumentsContent(
                 viewModel = documentsViewModel ?: hiltViewModel(),
                 onMessage = viewModel::showMessage,
@@ -301,7 +309,7 @@ fun MoreScreen(
             )
             MoreDestination.REFERRAL -> ReferralScreenContent(
                 padding = padding,
-                listState = listState,
+                listState = pageListState,
                 stats = state.referralStats,
                 loading = state.referralStatsLoading,
                 copied = state.referralCopied,
