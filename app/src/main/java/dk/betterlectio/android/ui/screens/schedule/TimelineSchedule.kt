@@ -72,6 +72,8 @@ import kotlin.math.max
 private const val REFERENCE_HOUR = 8
 private val MinCardHeight = 30.dp
 private val TimeGutter = 52.dp
+/** Room under the last row so the '+' button never covers it. */
+private val FabClearance = 88.dp
 
 internal data class EventLayout(
     val event: ScheduleEvent,
@@ -144,7 +146,10 @@ fun TimelineDayView(
                 ) {
                     header?.invoke()
                     if (allDay.isEmpty()) EmptyDayState(Modifier.fillMaxWidth())
-                    nextDayLine?.invoke()
+                    nextDayLine?.let {
+                        it()
+                        Spacer(Modifier.height(FabClearance))
+                    }
                 }
             } else if (allDay.isEmpty()) {
                 EmptyDayState(Modifier.fillMaxSize())
@@ -208,6 +213,8 @@ fun TimelineDayView(
                         if (startMin < 0 || endMin <= startMin) return@forEach
                         FreePeriodBlock(
                             period = period,
+                            // Label at the top: a cancelled card may sit over the rest.
+                            labelOnTop = true,
                             modifier = Modifier
                                 .zIndex(0.5f)
                                 .offset(x = TimeGutter + 2.dp, y = minuteHeight * startMin + 3.dp)
@@ -628,7 +635,10 @@ fun StandardDayList(
             Column(modifier.fillMaxSize().verticalScroll(scroll)) {
                 header?.invoke()
                 EmptyDayState(Modifier.fillMaxWidth())
-                nextDayLine?.invoke()
+                nextDayLine?.let {
+                    it()
+                    Spacer(Modifier.height(FabClearance))
+                }
             }
         } else {
             EmptyDayState(modifier.fillMaxSize())
@@ -804,7 +814,11 @@ internal fun quickLongDate(date: LocalDate): String {
 }
 
 @Composable
-private fun FreePeriodBlock(period: ScheduleQuickWins.FreePeriod, modifier: Modifier = Modifier) {
+private fun FreePeriodBlock(
+    period: ScheduleQuickWins.FreePeriod,
+    modifier: Modifier = Modifier,
+    labelOnTop: Boolean = false,
+) {
     val start = quickClock(period.start)
     val end = quickClock(period.end)
     val label = stringResource(R.string.schedule_qw_free, start, end, quickDuration(period.minutes))
@@ -824,8 +838,9 @@ private fun FreePeriodBlock(period: ScheduleQuickWins.FreePeriod, modifier: Modi
                     ),
                 )
             }
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.CenterStart,
+            .padding(horizontal = 14.dp)
+            .padding(top = if (labelOnTop) 4.dp else 0.dp),
+        contentAlignment = if (labelOnTop) Alignment.TopStart else Alignment.CenterStart,
     ) {
         Text(
             label,

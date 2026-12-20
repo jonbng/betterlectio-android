@@ -899,8 +899,8 @@ private fun HoldNeighbourRow(
     if (previous == null && next == null) return
 
     Spacer(Modifier.height(8.dp))
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.TopStart) {
             previous?.let { p ->
                 val name = displayTitle(p)
                 val spoken = stringResource(R.string.schedule_qw_prev_a11y, name, quickLongDate(p.date))
@@ -917,7 +917,7 @@ private fun HoldNeighbourRow(
                 }
             }
         }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.TopEnd) {
             next?.let { n ->
                 val spoken = stringResource(R.string.schedule_qw_next_a11y, displayTitle(n), quickLongDate(n.date))
                 TextButton(
