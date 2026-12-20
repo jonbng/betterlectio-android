@@ -42,6 +42,11 @@ data class AssignmentsUiState(
     val stale: Stale? = null,
     /** The open assignment's page is an older saved copy. */
     val detailStale: Stale? = null,
+    /**
+     * The open assignment's page just came straight from Lectio ([Prøv igen] in the sheet), so
+     * Lectio answered: the list's older [stale] state no longer applies to the sheet.
+     */
+    val detailFromLectio: Boolean = false,
 )
 
 /**
@@ -51,6 +56,14 @@ data class AssignmentsUiState(
  * or [AssignmentsUiState.loading].
  */
 internal object AssignmentDetailStates {
+    /**
+     * What the sheet's banner and hand-in button go by: the page's own saved-copy state once
+     * it came straight from Lectio, otherwise the page's, falling back to the list's (a sheet
+     * opened from a stale list must not look fresh before Lectio has answered).
+     */
+    fun sheetStale(state: AssignmentsUiState): Stale? =
+        if (state.detailFromLectio) state.detailStale else state.detailStale ?: state.stale
+
     fun opening(state: AssignmentsUiState, item: AssignmentItem): AssignmentsUiState {
         // Reopening / retrying the same assignment keeps what is already on screen.
         val same = state.detail?.takeIf { it.item.id == item.id }
@@ -59,10 +72,17 @@ internal object AssignmentDetailStates {
             detailLoading = true,
             detailError = null,
             detailStale = if (same != null) state.detailStale else null,
+            detailFromLectio = same != null && state.detailFromLectio,
         )
     }
 
-    fun loaded(state: AssignmentsUiState, item: AssignmentItem, result: AppResult<AssignmentDetail>): AssignmentsUiState {
+    /** [fromLectio]: the load skipped the cache (forced), so a non-stale result is Lectio's answer. */
+    fun loaded(
+        state: AssignmentsUiState,
+        item: AssignmentItem,
+        result: AppResult<AssignmentDetail>,
+        fromLectio: Boolean = false,
+    ): AssignmentsUiState {
         val current = state.detail ?: return state // closed meanwhile
         if (current.item.id != item.id) return state // another assignment opened meanwhile
         return when (result) {
@@ -71,6 +91,7 @@ internal object AssignmentDetailStates {
                 detailLoading = false,
                 detailError = null,
                 detailStale = result.stale,
+                detailFromLectio = fromLectio && result.stale == null,
             )
             is AppResult.Failure -> state.copy(
                 // Show what the list already knew (Lectio's own note), plus the error row.
@@ -79,12 +100,19 @@ internal object AssignmentDetailStates {
                 detailLoading = false,
                 detailError = result.error,
                 detailStale = null,
+                detailFromLectio = false,
             )
         }
     }
 
     fun closed(state: AssignmentsUiState): AssignmentsUiState =
-        state.copy(detail = null, detailLoading = false, detailError = null, detailStale = null)
+        state.copy(
+            detail = null,
+            detailLoading = false,
+            detailError = null,
+            detailStale = null,
+            detailFromLectio = false,
+        )
 }
 
 @HiltViewModel
@@ -192,10 +220,16 @@ class AssignmentsViewModel @Inject constructor(
         loadDetail(item, forceRefresh = false)
     }
 
-    /** [Prøv igen] in the sheet: load the open assignment again, straight from Lectio. */
+    /**
+     * [Prøv igen] in the sheet: load the open assignment again, straight from Lectio. When the
+     * list behind it is a saved copy too, retry that as well, so it is current once the sheet
+     * closes (the sheet itself goes by its own result, see [AssignmentDetailStates.sheetStale]).
+     */
     fun retryDetail() {
-        val item = _state.value.detail?.item ?: return
+        val state = _state.value
+        val item = state.detail?.item ?: return
         loadDetail(item, forceRefresh = true)
+        if (state.stale != null && refreshJob?.isActive != true) refresh(force = true)
     }
 
     private fun loadDetail(item: AssignmentItem, forceRefresh: Boolean) {
@@ -204,7 +238,7 @@ class AssignmentsViewModel @Inject constructor(
         _state.update { AssignmentDetailStates.opening(it, item) }
         detailJob = viewModelScope.launch {
             val res = repository.loadDetail(item, forceRefresh = forceRefresh)
-            _state.update { AssignmentDetailStates.loaded(it, item, res) }
+            _state.update { AssignmentDetailStates.loaded(it, item, res, fromLectio = forceRefresh) }
         }
     }
 

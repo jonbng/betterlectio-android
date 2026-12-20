@@ -120,7 +120,7 @@ fun AssignmentsScreen(
                     loading = state.detailLoading,
                     error = state.detailError,
                     lectioUrl = remember(detail.item.id) { viewModel.lectioUrl(detail.item) },
-                    stale = state.detailStale ?: state.stale,
+                    stale = AssignmentDetailStates.sheetStale(state),
                     onRetry = viewModel::retryDetail,
                     onBack = viewModel::closeDetail,
                 )

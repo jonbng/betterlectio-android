@@ -2,6 +2,8 @@ package dk.betterlectio.android.ui.screens.assignments
 
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
+import dk.betterlectio.android.core.result.Stale
+import dk.betterlectio.android.core.result.StaleReason
 import dk.betterlectio.android.feature.assignments.AssignmentDetail
 import dk.betterlectio.android.feature.assignments.AssignmentItem
 import org.junit.Assert.assertEquals
@@ -107,5 +109,51 @@ class AssignmentDetailStatesTest {
         assertFalse(closed.detailLoading)
         assertEquals("a list refresh in flight keeps its own state", listFailed.error, closed.error)
         assertTrue(closed.loading)
+    }
+
+    private val listStale = listLoaded.copy(stale = Stale(cachedAtMs = 1_000L, reason = StaleReason.UNAVAILABLE))
+
+    @Test
+    fun aSheetOpenedFromAStaleListShowsTheListsSavedCopyStateUntilLectioAnswers() {
+        val opened = AssignmentDetailStates.opening(listStale, item("1"))
+        assertEquals(listStale.stale, AssignmentDetailStates.sheetStale(opened))
+        // A non-forced load may be a cache hit: Lectio has not answered, so keep the list's state.
+        val cached = AssignmentDetailStates.loaded(opened, item("1"), AppResult.Success(AssignmentDetail(item("1"))))
+        assertEquals(listStale.stale, AssignmentDetailStates.sheetStale(cached))
+    }
+
+    @Test
+    fun retryingInTheSheetClearsTheBannerOnceLectioAnswersEvenIfTheListIsStillStale() {
+        val opened = AssignmentDetailStates.opening(listStale, item("1"))
+        val retrying = AssignmentDetailStates.opening(opened, item("1"))
+        val fresh = AssignmentDetailStates.loaded(
+            retrying,
+            item("1"),
+            AppResult.Success(AssignmentDetail(item("1"), description = "Skriv en analyse")),
+            fromLectio = true,
+        )
+        assertNull("Lectio just answered: no banner, hand-in enabled", AssignmentDetailStates.sheetStale(fresh))
+        assertEquals("the list keeps its own state until it reloads", listStale.stale, fresh.stale)
+        // Retrying once more keeps the sheet fresh while it loads.
+        assertNull(AssignmentDetailStates.sheetStale(AssignmentDetailStates.opening(fresh, item("1"))))
+        // Another assignment starts over from the list's state.
+        assertEquals(listStale.stale, AssignmentDetailStates.sheetStale(AssignmentDetailStates.opening(fresh, item("2"))))
+        assertEquals(listStale.stale, AssignmentDetailStates.sheetStale(AssignmentDetailStates.closed(fresh)))
+    }
+
+    @Test
+    fun aForcedLoadThatFallsBackToASavedCopyOrFailsStaysStale() {
+        val opened = AssignmentDetailStates.opening(listStale, item("1"))
+        val pageStale = Stale(cachedAtMs = 2_000L, reason = StaleReason.OFFLINE)
+        val savedCopy = AssignmentDetailStates.loaded(
+            opened,
+            item("1"),
+            AppResult.Success(AssignmentDetail(item("1")), stale = pageStale),
+            fromLectio = true,
+        )
+        assertEquals(pageStale, AssignmentDetailStates.sheetStale(savedCopy))
+
+        val failed = AssignmentDetailStates.loaded(opened, item("1"), AppResult.Failure(AppError.Network()), fromLectio = true)
+        assertEquals(listStale.stale, AssignmentDetailStates.sheetStale(failed))
     }
 }
