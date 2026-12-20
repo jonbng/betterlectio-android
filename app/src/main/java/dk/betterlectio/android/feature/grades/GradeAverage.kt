@@ -131,10 +131,12 @@ object GradeAverage {
 
     /**
      * Map a grade string to its 7-step numeric value. Non-scale values return null.
-     * Trailing `*` (converted grades) is stripped before lookup.
+     * Trailing `*` (converted grades) is stripped before lookup; a Unicode minus or en dash
+     * before 3 reads as -3.
      */
     fun gradeToNumber(raw: String): Double? {
-        val cleaned = raw.trim().removeSuffix("*").trim()
+        // Lectio and copy-paste sometimes write −3 with a Unicode minus or an en dash.
+        val cleaned = raw.trim().removeSuffix("*").trim().replace('\u2212', '-').replace('\u2013', '-')
         if (cleaned.isEmpty()) return null
         SEVEN_STEP[cleaned]?.let { return it }
         // Accept "7,0" / "7.0" only when they map to a known step

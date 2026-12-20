@@ -228,7 +228,10 @@ fun MoreScreen(
                 onLogout = { confirmLogout = true },
             )
             MoreDestination.GRADES -> {
-                if (state.loading) LoadingBox(Modifier.padding(padding))
+                // "Prøv igen" on a saved copy keeps the page up; the banner shows the spinner.
+                val retryingStaleCopy = state.gradesStale != null && state.gradesReport != null &&
+                    state.gradeDetail == null
+                if (state.loading && !retryingStaleCopy) LoadingBox(Modifier.padding(padding))
                 else if (state.gradeDetail == null && state.gradesReport == null) {
                     // Never "Ingen karakterer fundet" for a load that failed or hasn't run.
                     if (state.error != null) {
@@ -250,6 +253,9 @@ fun MoreScreen(
                         onOpenDetail = viewModel::openGradeDetail,
                         listState = pageListState,
                         modifier = Modifier.padding(padding),
+                        stale = state.gradesStale,
+                        refreshing = state.loading,
+                        onRetry = viewModel::retry,
                     )
                 }
             }

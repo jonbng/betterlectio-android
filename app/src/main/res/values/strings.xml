@@ -775,7 +775,10 @@
     <string name="login_resume_inactive_subtitle">Du har ikke brugt appen i over en uge, så Lectio har logget dig ud. Log ind med MitID igen.</string>
     <string name="login_resume_lifetime_title">Tid til at logge ind igen</string>
     <string name="login_resume_lifetime_subtitle">Lectio logger alle ud efter cirka en måned. Log ind med MitID igen, så kører det.</string>
-    <string name="session_lifetime_title_days">Lectio logger dig ud om ca. %1$d dage</string>
+    <plurals name="session_lifetime_title_days">
+        <item quantity="one">Lectio logger dig ud om ca. %1$d dag</item>
+        <item quantity="other">Lectio logger dig ud om ca. %1$d dage</item>
+    </plurals>
     <string name="session_lifetime_title_soon">Lectio logger dig snart ud</string>
     <string name="session_lifetime_body">Log ind igen nu, så det ikke sker midt i en time.</string>
     <string name="session_lifetime_login_now">Log ind nu</string>
@@ -886,7 +889,7 @@
     <string name="overview_group_overdue">Overskredet</string>
     <string name="overview_group_today">I dag</string>
     <string name="overview_group_tomorrow">I morgen</string>
-    <string name="overview_group_this_week">Denne uge</string>
+    <string name="overview_group_next_7_days">Næste 7 dage</string>
     <string name="overview_absence_generic">Lektioner mangler fraværsårsag</string>
     <string name="overview_absence_generic_meta">Se hvilke under Fravær</string>
     <string name="overview_absence_summary">%1$d moduler mangler fraværsårsag</string>
@@ -920,4 +923,19 @@
     <string name="stale_unavailable">Lectio svarer ikke</string>
     <string name="stale_writes_disabled">Virker igen, når Lectio svarer</string>
     <string name="homework_detail_failed">Kunne ikke hente hele lektien. Prøv igen.</string>
+    <!-- Karakterer: Hvad nu hvis (nothing is saved) -->
+    <string name="grades_whatif_button">Hvad nu hvis</string>
+    <string name="grades_whatif_title">Hvad nu hvis</string>
+    <string name="grades_whatif_subtitle">Prøv andre karakterer af og se, hvad det gør ved dit snit. Intet bliver gemt.</string>
+    <string name="grades_whatif_column">Regner på %1$s</string>
+    <string name="grades_whatif_result_changed">Dit snit bliver %1$s (nu %2$s)</string>
+    <string name="grades_whatif_result_same">Dit snit er %1$s</string>
+    <string name="grades_whatif_result_empty">Tilføj en karakter for at se et snit</string>
+    <string name="grades_whatif_add">Tilføj karakter</string>
+    <string name="grades_whatif_reset">Nulstil</string>
+    <string name="grades_whatif_added_label">Ny karakter</string>
+    <string name="grades_whatif_weight">Vægt %1$s</string>
+    <string name="grades_whatif_remove">Fjern karakteren</string>
+    <string name="grades_whatif_real_grade">Fik %1$s</string>
+    <string name="grades_whatif_close">Luk</string>
 </resources>

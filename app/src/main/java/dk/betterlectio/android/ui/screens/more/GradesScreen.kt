@@ -24,7 +24,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import dk.betterlectio.android.feature.grades.GradeWhatIf
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Calculate
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -32,7 +46,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -56,6 +74,8 @@ import dk.betterlectio.android.ui.components.AppListPrimary
 import dk.betterlectio.android.ui.components.AppListRow
 import dk.betterlectio.android.ui.components.AppListSecondary
 import dk.betterlectio.android.ui.components.SectionHeader
+import dk.betterlectio.android.ui.components.StaleBanner
+import dk.betterlectio.android.core.result.Stale
 
 @Composable
 internal fun GradesOverviewContent(
@@ -65,6 +85,9 @@ internal fun GradesOverviewContent(
     onOpenDetail: (GradeRow) -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState,
     modifier: Modifier = Modifier,
+    stale: Stale? = null,
+    refreshing: Boolean = false,
+    onRetry: () -> Unit = {},
 ) {
     val columns = report?.columns.orEmpty()
     val grades = report?.grades.orEmpty()
@@ -91,10 +114,27 @@ internal fun GradesOverviewContent(
         columns.find { it.key == key }?.let { GradeAverage.shortLabel(it) }
             ?: GradeAverage.shortLabelForKey(key)
     } ?: stringResource(R.string.grades_type_all)
+    // "Hvad nu hvis" counts one column: the selected one, or the default under "Alle".
+    val whatIfColumnKey = selectedColumnKey ?: remember(columns, grades) {
+        GradeAverage.defaultColumnKey(columns, grades)
+    }
+    val canWhatIf = whatIfColumnKey != null && columnAverages.isNotEmpty()
+    var showWhatIf by rememberSaveable { mutableStateOf(false) }
 
+    if (showWhatIf && canWhatIf) {
+        GradeWhatIfSheet(
+            rows = grades,
+            columns = columns,
+            initialColumnKey = whatIfColumnKey!!,
+            onDismiss = { showWhatIf = false },
+        )
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+    stale?.let { StaleBanner(stale = it, refreshing = refreshing, onRetry = onRetry) }
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxWidth().weight(1f),
     ) {
         if (grades.isNotEmpty()) item {
             LazyRow(
@@ -216,6 +256,24 @@ internal fun GradesOverviewContent(
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
                     }
+                }
+            }
+        }
+
+        if (canWhatIf) item(key = "grades-whatif-button") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+            ) {
+                FilledTonalButton(onClick = { showWhatIf = true }) {
+                    Icon(
+                        Icons.Outlined.Calculate,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.grades_whatif_button))
                 }
             }
         }
@@ -384,6 +442,7 @@ internal fun GradesOverviewContent(
                 )
             }
         }
+    }
     }
 }
 
@@ -938,5 +997,285 @@ internal fun gradeSpectrumColor(value: String?): Color {
         0.0 -> Color(0xFFEA580C)
         -3.0 -> Color(0xFFDC2626)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+}
+
+/**
+ * "Hvad nu hvis": pick another 7-trins grade per subject, or add grades, and watch the column's
+ * weighted average. State lives in this composition only; nothing is saved or sent.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun GradeWhatIfSheet(
+    rows: List<GradeRow>,
+    columns: List<GradeColumn>,
+    initialColumnKey: String,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // Only columns with something to count.
+    val countable = remember(rows, columns) {
+        columns.filter { col -> GradeWhatIf.lines(rows, col.key).isNotEmpty() }
+    }
+    var columnKey by remember { mutableStateOf(initialColumnKey) }
+    var state by remember { mutableStateOf(GradeWhatIf.State()) }
+    val lines = remember(rows, columnKey) { GradeWhatIf.lines(rows, columnKey) }
+    val result = remember(lines, state) { GradeWhatIf.result(lines, state) }
+    val columnLabel = columns.firstOrNull { it.key == columnKey }?.let { GradeAverage.shortLabel(it) }
+        ?: GradeAverage.shortLabelForKey(columnKey)
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        LazyColumn(
+            contentPadding = PaddingValues(bottom = 24.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            item(key = "head") {
+                Column(Modifier.padding(horizontal = 20.dp)) {
+                    Text(
+                        stringResource(R.string.grades_whatif_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        stringResource(R.string.grades_whatif_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (countable.size > 1) item(key = "columns") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(countable, key = { it.key }) { col ->
+                        FilterChip(
+                            selected = col.key == columnKey,
+                            onClick = {
+                                if (col.key != columnKey) {
+                                    columnKey = col.key
+                                    state = GradeWhatIf.State()
+                                }
+                            },
+                            label = { Text(GradeAverage.shortLabel(col)) },
+                        )
+                    }
+                }
+            }
+            item(key = "result") {
+                WhatIfResultCard(
+                    result = result,
+                    changed = !state.isEmpty,
+                    columnLabel = columnLabel,
+                    onReset = { state = GradeWhatIf.State() },
+                )
+            }
+            itemsIndexed(lines, key = { _, line -> line.id }) { _, line ->
+                WhatIfLineRow(
+                    title = GradeAverage.displaySubject(line.subject),
+                    weight = line.weight,
+                    realValue = line.value,
+                    selected = state.value(line),
+                    onPick = { state = state.replace(line, it) },
+                )
+                AppListDivider()
+            }
+            itemsIndexed(state.added, key = { _, a -> "added-${a.id}" }) { _, added ->
+                WhatIfAddedRow(
+                    added = added,
+                    onPick = { state = state.updateAdded(added.id, value = it) },
+                    onWeight = { state = state.updateAdded(added.id, weight = it) },
+                    onRemove = { state = state.removeAdded(added.id) },
+                )
+                AppListDivider()
+            }
+            item(key = "actions") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(onClick = { state = state.add() }) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.grades_whatif_add))
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.grades_whatif_close)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WhatIfResultCard(
+    result: GradeWhatIf.Result,
+    changed: Boolean,
+    columnLabel: String,
+    onReset: () -> Unit,
+) {
+    val now = result.now?.let { GradeWhatIf.formatDecimalDa(it.raw) }
+    val then = result.then?.let { GradeWhatIf.formatDecimalDa(it.raw) }
+    val line = when {
+        then == null -> stringResource(R.string.grades_whatif_result_empty)
+        changed && now != null -> stringResource(R.string.grades_whatif_result_changed, then, now)
+        else -> stringResource(R.string.grades_whatif_result_same, then)
+    }
+    val delta = if (changed) GradeWhatIf.delta(result.now?.rounded, result.then?.rounded) else null
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+    ) {
+        Column(Modifier.padding(start = 18.dp, end = 8.dp, top = 14.dp, bottom = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.grades_whatif_column, columnLabel),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onReset, enabled = changed) {
+                    Text(stringResource(R.string.grades_whatif_reset))
+                }
+            }
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    line,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                if (delta != null && delta != "±0,0") {
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        delta,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (delta.startsWith("+")) Color(0xFF0B7A3B) else MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WhatIfLineRow(
+    title: String,
+    weight: Double,
+    realValue: Int,
+    selected: Int,
+    onPick: (Int) -> Unit,
+) {
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                listOfNotNull(
+                    stringResource(R.string.grades_whatif_real_grade, GradeWhatIf.label(realValue))
+                        .takeIf { selected != realValue },
+                    stringResource(R.string.grades_whatif_weight, GradeWhatIf.formatWeight(weight)),
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        SevenStepPicker(selected = selected, onPick = onPick)
+    }
+}
+
+@Composable
+private fun WhatIfAddedRow(
+    added: GradeWhatIf.Added,
+    onPick: (Int) -> Unit,
+    onWeight: (Double) -> Unit,
+    onRemove: () -> Unit,
+) {
+    Column(Modifier.padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.grades_whatif_added_label),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onRemove) {
+                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.grades_whatif_remove))
+            }
+        }
+        SevenStepPicker(selected = added.value, onPick = onPick, modifier = Modifier.padding(end = 12.dp))
+        Spacer(Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(end = 12.dp),
+        ) {
+            GradeWhatIf.ADD_WEIGHTS.forEach { w ->
+                FilterChip(
+                    selected = added.weight == w,
+                    onClick = { onWeight(w) },
+                    label = {
+                        Text(stringResource(R.string.grades_whatif_weight, GradeWhatIf.formatWeight(w)))
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** −3 … 12 as one row of equal pills; the selected one is filled in its grade colour. */
+@Composable
+private fun SevenStepPicker(
+    selected: Int,
+    onPick: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        GradeWhatIf.SCALE.forEach { step ->
+            val isSelected = step.value == selected
+            val tint = gradeSpectrumColor(step.label)
+            Surface(
+                onClick = { onPick(step.value) },
+                selected = isSelected,
+                shape = RoundedCornerShape(10.dp),
+                color = if (isSelected) tint else MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .semantics { contentDescription = step.label },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        step.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    )
+                }
+            }
+        }
     }
 }

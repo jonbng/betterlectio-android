@@ -115,6 +115,8 @@ data class MoreUiState(
     val profilePhotoUrl: String? = null,
     val loading: Boolean = false,
     val gradesReport: GradesReport? = null,
+    /** Karakterer is an older saved copy: Lectio could not be reached. */
+    val gradesStale: Stale? = null,
     /** null = Alle (show every column; multi-stat averages). */
     val selectedGradeColumnKey: String? = null,
     val gradeDetail: GradeSubjectDetail? = null,
@@ -427,6 +429,7 @@ class MoreViewModel @Inject constructor(
                     it.copy(
                         loading = false,
                         gradesReport = report,
+                        gradesStale = res.stale,
                         selectedGradeColumnKey = defaultKey,
                     )
                 }
@@ -1052,6 +1055,7 @@ class MoreViewModel @Inject constructor(
                             switchingTermId = null,
                             terms = current.terms.map { it.copy(selected = it.id == res.data.id) },
                             gradesReport = null,
+                            gradesStale = null,
                             selectedGradeColumnKey = null,
                             gradeDetail = null,
                             absence = null,
