@@ -254,6 +254,9 @@ fun BbcodeEditor(
                     overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
                     setOnFocusChangeListener { _, hasFocus -> currentOnFocusChanged(hasFocus) }
                     BbcodeSpannable.setFromBbcode(this, value, linkColor)
+                    // The first effect then sees this value as in sync, even when the editor
+                    // shows it in normalised form, so opening a draft sends nothing back.
+                    echoTracker.seed(value)
 
                     addTextChangedListener(object : TextWatcher {
                         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit

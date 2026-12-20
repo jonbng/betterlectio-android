@@ -64,4 +64,32 @@ class BbcodeEchoTrackerTest {
         // Older values are gone, so seeing one again counts as a real reset.
         assertEquals(Decision.Reset, t.onParentValue("a", editorNow = "abcd"))
     }
+
+    @Test
+    fun seeded_non_canonical_value_is_not_reset() {
+        val t = BbcodeEchoTracker()
+        t.seed("[B]x[/B]")
+        // Editor shows the normalised form; the parent still holds the raw draft body.
+        assertEquals(Decision.InSync, t.onParentValue("[B]x[/B]", editorNow = "[b]x[/b]"))
+        // A linkColor-only re-run with the same value stays in sync too.
+        assertEquals(Decision.InSync, t.onParentValue("[B]x[/B]", editorNow = "[b]x[/b]"))
+        assertEquals("[B]x[/B]", t.lastEmitted)
+    }
+
+    @Test
+    fun seeded_value_with_pending_emit_is_not_in_sync() {
+        val t = BbcodeEchoTracker()
+        t.seed("[B]x[/B]")
+        t.emitted("[b]xy[/b]")
+        // The seed shortcut only applies with no emits since; otherwise it behaves as before.
+        assertEquals(Decision.Reset, t.onParentValue("[B]x[/B]", editorNow = "[b]xy[/b]"))
+    }
+
+    @Test
+    fun seeded_then_parent_reset_to_other_value_is_reset() {
+        val t = BbcodeEchoTracker()
+        t.seed("[url=www.x]x[/url]")
+        assertEquals(Decision.Reset, t.onParentValue("", editorNow = "[url=https://www.x]x[/url]"))
+        assertEquals("", t.lastEmitted)
+    }
 }

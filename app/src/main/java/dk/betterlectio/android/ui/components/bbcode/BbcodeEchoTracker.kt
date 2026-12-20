@@ -34,6 +34,16 @@ class BbcodeEchoTracker(private val capacity: Int = DEFAULT_CAPACITY) {
         require(capacity > 0) { "capacity must be positive" }
     }
 
+    /**
+     * Record the parent value the editor was first filled with. The editor may show it in a
+     * normalised form (tag case, nesting order, merged tags, sanitised URLs). That is not a
+     * user edit, so seeing the same value again must not count as a reset.
+     */
+    fun seed(value: String) {
+        pending.clear()
+        lastEmitted = value
+    }
+
     /** Record a value the editor just sent to the parent. */
     fun emitted(bb: String) {
         pending.addLast(bb)
@@ -43,7 +53,9 @@ class BbcodeEchoTracker(private val capacity: Int = DEFAULT_CAPACITY) {
 
     /** Classify a value the parent passed in, given what the editor currently shows. */
     fun onParentValue(value: String, editorNow: String): Decision {
-        if (value == editorNow) {
+        // The second case covers a value the editor holds only in normalised form, e.g. the
+        // seeded draft, with no emits since. Re-applying it would emit the normalised form.
+        if (value == editorNow || (pending.isEmpty() && value == lastEmitted)) {
             pending.clear()
             lastEmitted = value
             return Decision.InSync
