@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Widgets
@@ -197,6 +198,15 @@ internal fun MoreRoot(
             )
         }
         item { SectionHeader(stringResource(R.string.more_catalog)) }
+        // Søg: one search over what the app already has; the grid below browses one kind.
+        item {
+            MoreLink(
+                icon = Icons.Default.Search,
+                title = stringResource(R.string.search_title),
+                subtitle = stringResource(R.string.search_menu_subtitle),
+                onClick = { onNavigate(MoreDestination.DIRECTORY) },
+            )
+        }
         item {
             CatalogGrid(onOpenCatalogKind = onOpenCatalogKind)
         }

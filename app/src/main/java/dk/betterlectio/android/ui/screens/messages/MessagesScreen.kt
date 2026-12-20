@@ -193,6 +193,17 @@ fun MessagesScreen(
         }
     }
 
+    // A thread opened without a tap here (a message picked on Søg): push its route once.
+    LaunchedEffect(state.openingThread?.id) {
+        val thread = state.openingThread ?: return@LaunchedEffect
+        val route = navController.currentBackStackEntry?.destination?.route
+        if (route?.startsWith("messages_thread") != true) {
+            navController.navigate(MsgRoutes.thread(thread.normalizedId.ifBlank { thread.id })) {
+                launchSingleTop = true
+            }
+        }
+    }
+
     // When compose is opened without going through the FAB (e.g. external handoff),
     // push the compose route once showCompose becomes true. Compose closes (sent, saved as
     // draft, discarded) by clearing showCompose: pop the route then, never before.

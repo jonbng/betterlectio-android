@@ -58,6 +58,7 @@ import dk.betterlectio.android.feature.notifications.NotificationTarget
 import dk.betterlectio.android.feature.notifications.PendingNotificationTarget
 import dk.betterlectio.android.feature.notifications.PendingNotificationThread
 import dk.betterlectio.android.feature.schedule.PendingScheduleDate
+import dk.betterlectio.android.feature.search.SearchTab
 import dk.betterlectio.android.feature.messages.MessageRepository
 import dk.betterlectio.android.feature.review.ReviewPromptCoordinator
 import dk.betterlectio.android.feature.settings.SettingsStore
@@ -456,6 +457,21 @@ private fun AuthenticatedShell(
                         classToOpen = classRequest,
                         onClassOpened = { classRequest = null },
                         shouldResetToRoot = moreRequests::shouldReset,
+                        onOpenTab = { tab ->
+                            val destination = when (tab) {
+                                SearchTab.SCHEDULE -> AppDestination.Schedule
+                                SearchTab.MESSAGES -> AppDestination.Messages
+                                SearchTab.HOMEWORK -> AppDestination.Homework
+                                SearchTab.ASSIGNMENTS -> AppDestination.Assignments
+                            }
+                            navController.navigate(destination.route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
                         onComposeToPerson = {
                             // PendingComposeRecipient is already offered by MoreViewModel;
                             // switch tab so MessagesViewModel can open compose.

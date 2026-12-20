@@ -1,6 +1,41 @@
 package dk.betterlectio.android.ui.screens.more
 
 import androidx.compose.foundation.clickable
+import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.automirrored.outlined.Assignment
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DoorFront
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Grade
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.MarkEmailUnread
+import androidx.compose.material.icons.filled.MeetingRoom
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Email
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import dk.betterlectio.android.feature.search.AppPage
+import dk.betterlectio.android.feature.search.SearchItem
+import dk.betterlectio.android.feature.search.SearchSection
+import dk.betterlectio.android.feature.search.SearchTarget
+import java.time.format.DateTimeFormatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +92,7 @@ import dk.betterlectio.android.feature.directory.DirectoryEntityKind
 import dk.betterlectio.android.feature.directory.labelRes
 import dk.betterlectio.android.feature.directory.pluralLabelRes
 import dk.betterlectio.android.feature.messages.MessageRecipient
+import dk.betterlectio.android.feature.search.SearchTab
 import dk.betterlectio.android.feature.settings.CalendarStyle
 import dk.betterlectio.android.ui.components.AppListDivider
 import dk.betterlectio.android.ui.components.AppListPrimary
@@ -262,6 +298,7 @@ internal fun CatalogContent(
     onComposeToPerson: ((MessageRecipient) -> Unit)?,
     previewDirectoryPersonPhoto: (DirectoryEntity) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenTab: (SearchTab) -> Unit = {},
 ) {
     Column(modifier.fillMaxSize()) {
         when {
@@ -399,6 +436,12 @@ internal fun CatalogContent(
                     }
                 }
             }
+            state.search.active -> SearchContent(
+                search = state.search,
+                listState = listState,
+                onQuery = viewModel::onSearchQuery,
+                onOpen = { item -> viewModel.openSearchResult(item.target)?.let(onOpenTab) },
+            )
             else -> {
                 Column(Modifier.fillMaxSize()) {
                     OutlinedTextField(
@@ -508,4 +551,234 @@ internal fun CatalogContent(
             }
         }
     }
+}
+
+// --- Søg ------------------------------------------------------------------------------------
+
+/**
+ * Søg: one field over everything the app already has (pages, Opgaver, Lektier, Beskeder,
+ * people and holds). Reads only the on-device index, so typing never reaches Lectio; rows use
+ * initials, not portraits, for the same reason.
+ */
+@Composable
+internal fun SearchContent(
+    search: CatalogSearchState,
+    listState: LazyListState,
+    onQuery: (String) -> Unit,
+    onOpen: (SearchItem) -> Unit,
+) {
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    // Only a fresh search grabs the keyboard; back from a result keeps the list in view.
+    LaunchedEffect(Unit) {
+        if (search.query.isEmpty()) focusRequester.requestFocus()
+    }
+    val open: (SearchItem) -> Unit = { item ->
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+        onOpen(item)
+    }
+    Column(Modifier.fillMaxSize()) {
+        OutlinedTextField(
+            value = search.query,
+            onValueChange = onQuery,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .focusRequester(focusRequester),
+            placeholder = { Text(stringResource(R.string.search_field_hint)) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            trailingIcon = if (search.query.isNotEmpty()) {
+                {
+                    IconButton(onClick = {
+                        onQuery("")
+                        focusRequester.requestFocus()
+                    }) {
+                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.cd_clear_search))
+                    }
+                }
+            } else {
+                null
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(28.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+        )
+        val query = search.query.trim()
+        val results = search.results
+        when {
+            query.isEmpty() -> EmptyBox(
+                text = stringResource(R.string.search_empty_query),
+                description = stringResource(R.string.search_empty_query_detail),
+                icon = Icons.Default.Search,
+            )
+            search.building && results.query.trim() != query -> LoadingBox()
+            results.query.trim() == query && results.isEmpty -> EmptyBox(
+                text = stringResource(R.string.search_no_hits, query),
+                description = stringResource(R.string.search_no_hits_detail),
+                icon = Icons.Default.SearchOff,
+            )
+            else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                results.sections.forEach { section ->
+                    if (section.hits.isEmpty()) return@forEach
+                    item(key = "h-${section.section}") {
+                        SectionHeader(stringResource(section.section.titleRes()))
+                    }
+                    items(section.hits, key = { "${section.section}-${it.keyId()}" }) { hit ->
+                        SearchResultRow(hit, onClick = { open(hit) })
+                        AppListDivider()
+                    }
+                    val more = section.total - section.hits.size
+                    if (more > 0) {
+                        item(key = "m-${section.section}") {
+                            Text(
+                                stringResource(R.string.search_more_hits, more),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
+                }
+                item { Spacer(Modifier.height(24.dp)) }
+            }
+        }
+    }
+}
+
+@StringRes
+private fun SearchSection.titleRes(): Int = when (this) {
+    SearchSection.PAGES -> R.string.search_section_pages
+    SearchSection.ASSIGNMENTS -> R.string.search_section_assignments
+    SearchSection.HOMEWORK -> R.string.search_section_homework
+    SearchSection.MESSAGES -> R.string.search_section_messages
+    SearchSection.PEOPLE -> R.string.search_section_people
+}
+
+/** Stable list key per row (titles repeat: two holds can share a name). */
+private fun SearchItem.keyId(): String = when (val t = target) {
+    is SearchTarget.Page -> "p-${t.page.name}"
+    is SearchTarget.GradeSubject -> "g-${t.subject}"
+    is SearchTarget.Assignment -> "a-${t.id}"
+    is SearchTarget.Homework -> "h-${t.id}"
+    is SearchTarget.Message -> "m-${t.thread.normalizedId}"
+    is SearchTarget.Directory -> "d-${t.entity.id}"
+} + "-$order"
+
+@Composable
+private fun SearchResultRow(item: SearchItem, onClick: () -> Unit) {
+    val locale = LocalConfiguration.current.locales[0]
+    val dateText = item.at?.let { at ->
+        at.format(DateTimeFormatter.ofPattern("d. MMM", locale)).trimEnd('.')
+    }
+    when (val target = item.target) {
+        is SearchTarget.Page -> {
+            val page = target.page
+            val subtitle = when {
+                page.tab != null -> null
+                page.catalogKind != null -> stringResource(R.string.more_catalog)
+                else -> stringResource(R.string.search_in_more)
+            }
+            SearchRow(
+                icon = page.icon(),
+                title = stringResource(page.titleRes),
+                subtitle = subtitle,
+                onClick = onClick,
+            )
+        }
+        is SearchTarget.GradeSubject -> SearchRow(
+            icon = Icons.Default.Grade,
+            title = item.title,
+            subtitle = stringResource(R.string.more_grades),
+            onClick = onClick,
+        )
+        is SearchTarget.Assignment -> SearchRow(
+            icon = Icons.AutoMirrored.Outlined.Assignment,
+            title = item.title,
+            subtitle = listOfNotNull(item.subtitle, dateText).joinToString(" · ").ifBlank { null },
+            onClick = onClick,
+        )
+        is SearchTarget.Homework -> SearchRow(
+            icon = Icons.AutoMirrored.Outlined.MenuBook,
+            title = listOfNotNull(item.title, dateText).joinToString(" · "),
+            subtitle = item.subtitle,
+            subtitleLines = 2,
+            onClick = onClick,
+        )
+        is SearchTarget.Message -> SearchRow(
+            icon = if (target.thread.unread) Icons.Default.MarkEmailUnread else Icons.Outlined.Email,
+            title = item.title,
+            subtitle = listOfNotNull(item.subtitle, dateText).joinToString(" · ").ifBlank { null },
+            emphasized = target.thread.unread,
+            onClick = onClick,
+        )
+        is SearchTarget.Directory -> {
+            val e = target.entity
+            AppListRow(onClick = onClick, leading = { InitialsAvatar(e.name) }) {
+                AppListPrimary(e.name, emphasized = true)
+                val meta = listOfNotNull(stringResource(e.kind.labelRes()), e.subtitle).joinToString(" · ")
+                if (meta.isNotBlank()) AppListSecondary(meta)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String?,
+    onClick: () -> Unit,
+    subtitleLines: Int = 1,
+    emphasized: Boolean = true,
+) {
+    AppListRow(
+        onClick = onClick,
+        leading = {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        },
+    ) {
+        AppListPrimary(title, emphasized = emphasized)
+        if (!subtitle.isNullOrBlank()) AppListSecondary(subtitle, maxLines = subtitleLines)
+    }
+}
+
+private fun AppPage.icon(): ImageVector = when (this) {
+    AppPage.SCHEDULE -> Icons.Default.CalendarMonth
+    AppPage.MESSAGES -> Icons.Outlined.Email
+    AppPage.HOMEWORK -> Icons.AutoMirrored.Outlined.MenuBook
+    AppPage.ASSIGNMENTS -> Icons.AutoMirrored.Outlined.Assignment
+    AppPage.GRADES -> Icons.Default.Grade
+    AppPage.ABSENCE -> Icons.Default.Warning
+    AppPage.QUESTIONNAIRES -> Icons.AutoMirrored.Outlined.Assignment
+    AppPage.DOCUMENTS -> Icons.Default.Folder
+    AppPage.MODULE_STATS -> Icons.Default.BarChart
+    AppPage.TERM -> Icons.Default.CalendarMonth
+    AppPage.FREE_ROOMS -> Icons.Default.DoorFront
+    AppPage.STUDENT_CARD -> Icons.Default.Badge
+    AppPage.SETTINGS -> Icons.Default.Settings
+    AppPage.SUBJECT_COLORS -> Icons.Default.Palette
+    AppPage.NOTIFICATION_HISTORY -> Icons.Default.Notifications
+    AppPage.REFERRAL -> Icons.Default.Share
+    AppPage.STUDENTS -> Icons.Default.People
+    AppPage.TEACHERS -> Icons.Default.Person
+    AppPage.CLASSES -> Icons.Default.School
+    AppPage.HOLDS -> Icons.Default.Groups
+    AppPage.ROOMS -> Icons.Default.MeetingRoom
+    AppPage.GROUPS -> Icons.Default.People
 }

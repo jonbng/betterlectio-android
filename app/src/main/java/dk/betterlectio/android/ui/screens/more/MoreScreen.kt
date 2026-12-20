@@ -47,6 +47,7 @@ import dk.betterlectio.android.ui.components.AvatarRepositoryEntryPoint
 import dk.betterlectio.android.ui.components.ErrorBox
 import dk.betterlectio.android.ui.components.LectioImagePreviewDialog
 import dk.betterlectio.android.ui.components.LoadingBox
+import dk.betterlectio.android.feature.search.SearchTab
 import dk.betterlectio.android.ui.extension.ExtensionInviteSheet
 import dk.betterlectio.android.ui.screens.questionnaires.QuestionnairesContent
 import kotlinx.coroutines.launch
@@ -65,6 +66,8 @@ fun MoreScreen(
      * handled or while another tab's request is pending (see [MoreRequests.shouldReset]).
      */
     shouldResetToRoot: (token: Int) -> Boolean = { true },
+    /** A Søg row lives in another tab (Skema, Beskeder …): switch to it. */
+    onOpenTab: (SearchTab) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val calendarStyle by viewModel.calendarStyle.collectAsStateWithLifecycle()
@@ -179,6 +182,8 @@ fun MoreScreen(
                             state.destination == MoreDestination.ROOT -> stringResource(R.string.tab_more)
                             state.destination == MoreDestination.GRADES -> stringResource(R.string.more_grades)
                             state.destination == MoreDestination.ABSENCE -> stringResource(R.string.more_absence)
+                            state.destination == MoreDestination.DIRECTORY && state.search.active ->
+                                stringResource(R.string.search_title)
                             state.destination == MoreDestination.DIRECTORY -> stringResource(R.string.more_directory)
                             state.destination == MoreDestination.ROOMS -> stringResource(R.string.more_free_rooms)
                             state.destination == MoreDestination.STUDIEKORT -> stringResource(R.string.more_studiekort)
@@ -288,6 +293,7 @@ fun MoreScreen(
                 onComposeToPerson = onComposeToPerson,
                 previewDirectoryPersonPhoto = { previewDirectoryPersonPhoto(it) },
                 modifier = Modifier.padding(padding),
+                onOpenTab = onOpenTab,
             )
             MoreDestination.ROOMS -> RoomsContent(state, viewModel, pageListState, padding)
             MoreDestination.STUDIEKORT -> StudiekortContent(

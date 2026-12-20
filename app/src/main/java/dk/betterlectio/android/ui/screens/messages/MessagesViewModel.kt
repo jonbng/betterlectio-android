@@ -37,6 +37,7 @@ import dk.betterlectio.android.feature.messages.MessageThread
 import dk.betterlectio.android.feature.messages.MessageThreadDetail
 import dk.betterlectio.android.feature.messages.PendingComposeRecipient
 import dk.betterlectio.android.feature.notifications.PendingNotificationThread
+import dk.betterlectio.android.feature.search.PendingMessageThread
 import dk.betterlectio.android.feature.review.ReviewPromptCoordinator
 import dk.betterlectio.android.feature.review.ReviewTrigger
 import kotlinx.coroutines.TimeoutCancellationException
@@ -145,6 +146,7 @@ enum class SendNotice {
 class MessagesViewModel @Inject constructor(
     private val repository: MessageRepository,
     private val pendingCompose: PendingComposeRecipient,
+    private val pendingSearchThread: PendingMessageThread,
     private val reviewPromptCoordinator: ReviewPromptCoordinator,
     private val drafts: MessageDraftStore,
     private val outbox: MessageOutbox,
@@ -187,6 +189,14 @@ class MessagesViewModel @Inject constructor(
                 if (offered == null) return@collect
                 val threadId = pendingThread.consume() ?: return@collect
                 openNotifiedThread(threadId)
+            }
+        }
+        // A message tapped on Søg (Mere) → open that thread here.
+        viewModelScope.launch {
+            pendingSearchThread.pending.collect { offered ->
+                if (offered == null) return@collect
+                val thread = pendingSearchThread.consume() ?: return@collect
+                openThread(thread)
             }
         }
     }

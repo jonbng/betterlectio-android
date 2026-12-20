@@ -58,6 +58,14 @@ import dk.betterlectio.android.feature.settings.CalendarStyle
 import dk.betterlectio.android.feature.settings.SettingsStore
 import dk.betterlectio.android.feature.settings.SubjectInfo
 import dk.betterlectio.android.feature.settings.SubjectMapper
+import dk.betterlectio.android.feature.search.AppPage
+import dk.betterlectio.android.feature.search.PendingMessageThread
+import dk.betterlectio.android.feature.search.SearchIndex
+import dk.betterlectio.android.feature.search.SearchResults
+import dk.betterlectio.android.feature.search.SearchSources
+import dk.betterlectio.android.feature.search.SearchTab
+import dk.betterlectio.android.feature.search.SearchTarget
+import dk.betterlectio.android.feature.forside.PendingOverviewTarget
 import dk.betterlectio.android.feature.studiekort.StudentCard
 import dk.betterlectio.android.feature.studiekort.StudiekortRepository
 import dk.betterlectio.android.feature.supabase.SupabaseStudentProfileService
@@ -67,7 +75,13 @@ import dk.betterlectio.android.feature.teams.ModuleStatRepository
 import dk.betterlectio.android.feature.terms.SchoolTerm
 import dk.betterlectio.android.feature.terms.TermRepository
 import dk.betterlectio.android.feature.updates.AppUpdateProbe
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -97,6 +111,19 @@ data class AbsenceCauseEditor(
     val saving: Boolean = false,
 )
 
+/**
+ * Søg (the Katalog page without a kind picked): one search over what the app already has.
+ * [query] lives here so it survives opening a result and coming back.
+ */
+data class CatalogSearchState(
+    /** True on Søg; false while browsing one kind from the Katalog grid. */
+    val active: Boolean = false,
+    val query: String = "",
+    /** The on-device index is being read (first open only). */
+    val building: Boolean = false,
+    val results: SearchResults = SearchResults.EMPTY,
+)
+
 /** Fravær should switch to [tab] once; [token] makes each request distinct. */
 data class AbsenceTabRequest(val tab: Int, val token: Long)
 
@@ -124,6 +151,9 @@ data class MoreUiState(
     val directory: List<DirectoryEntity> = emptyList(),
     val directoryQuery: String = "",
     val directoryKind: DirectoryEntityKind? = null,
+    val search: CatalogSearchState = CatalogSearchState(),
+    /** A page was opened from Søg: back from it returns to Søg instead of the menu. */
+    val returnToSearch: Boolean = false,
     val directoryMembers: List<DirectoryEntity> = emptyList(),
     val directoryParent: DirectoryEntity? = null,
     /** Person selected for action sheet (large photo + actions). */
@@ -201,6 +231,9 @@ class MoreViewModel @Inject constructor(
     private val liveLessonNotifier: LiveLessonNotifier,
     private val liveLessonScheduler: LiveLessonScheduler,
     private val notificationPromptStore: NotificationPermissionPromptStore,
+    private val searchSources: SearchSources,
+    private val pendingOverviewTarget: PendingOverviewTarget,
+    private val pendingMessageThread: PendingMessageThread,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -274,6 +307,8 @@ class MoreViewModel @Inject constructor(
                 roomSchedule = null,
                 roomEntity = null,
                 planDetail = null,
+                returnToSearch = false,
+                search = if (dest == MoreDestination.DIRECTORY) it.search.copy(active = true) else it.search,
             )
         }
         when (dest) {
@@ -285,7 +320,7 @@ class MoreViewModel @Inject constructor(
                 PostHog.capture(event = "absence_viewed")
                 loadAbsence()
             }
-            MoreDestination.DIRECTORY -> searchDirectory()
+            MoreDestination.DIRECTORY -> buildSearchIndex()
             MoreDestination.ROOMS -> loadRoomsOccupancy()
             MoreDestination.STUDIEKORT -> {
                 loadCard()
@@ -334,6 +369,18 @@ class MoreViewModel @Inject constructor(
             s.directoryParent != null -> _state.update {
                 it.copy(directoryParent = null, directoryMembers = emptyList(), error = null)
             }
+            s.returnToSearch && !(s.destination == MoreDestination.DIRECTORY && s.search.active) -> {
+                _state.update {
+                    it.copy(
+                        destination = MoreDestination.DIRECTORY,
+                        search = it.search.copy(active = true),
+                        returnToSearch = false,
+                        loading = false,
+                        error = null,
+                    )
+                }
+                buildSearchIndex()
+            }
             else -> _state.update { it.copy(destination = MoreDestination.ROOT, error = null) }
         }
     }
@@ -373,6 +420,7 @@ class MoreViewModel @Inject constructor(
                 roomSchedule = null,
                 roomEntity = null,
                 planDetail = null,
+                returnToSearch = false,
             )
         }
     }
@@ -402,6 +450,7 @@ class MoreViewModel @Inject constructor(
                 openDirectoryMembers(s.directoryParent)
             s.destination == MoreDestination.GRADES -> loadGrades()
             s.destination == MoreDestination.ABSENCE -> loadAbsence()
+            s.destination == MoreDestination.DIRECTORY && s.search.active -> buildSearchIndex()
             s.destination == MoreDestination.DIRECTORY -> searchDirectory()
             s.destination == MoreDestination.ROOMS -> loadRoomsOccupancy()
             s.destination == MoreDestination.STUDIEKORT -> loadCard()
@@ -492,6 +541,7 @@ class MoreViewModel @Inject constructor(
                 directoryMembers = emptyList(),
                 directoryParent = null,
                 message = null,
+                search = it.search.copy(active = false),
             )
         }
         searchDirectory()
@@ -605,6 +655,110 @@ class MoreViewModel @Inject constructor(
     val absenceLimit = settings.absenceLimitPercent
 
     fun setAbsenceLimit(percent: Double) = settings.setAbsenceLimitPercent(percent)
+
+    // --- Søg -------------------------------------------------------------------------------
+
+    private val searchQuery = MutableStateFlow("")
+    private val searchIndex = MutableStateFlow<SearchIndex?>(null)
+    private var searchIndexJob: Job? = null
+
+    init {
+        collectSearchResults()
+    }
+
+    /** Each keystroke searches the index off the main thread; a newer query cancels the last. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun collectSearchResults() = viewModelScope.launch {
+        combine(searchQuery, searchIndex) { query, index -> query to index }
+            .mapLatest { (query, index) ->
+                index?.let { withContext(Dispatchers.Default) { it.search(query) } }
+            }
+            .collect { results ->
+                if (results != null) {
+                    _state.update { it.copy(search = it.search.copy(results = results)) }
+                }
+            }
+    }
+
+    fun onSearchQuery(query: String) {
+        _state.update { it.copy(search = it.search.copy(query = query)) }
+        searchQuery.value = query
+    }
+
+    /**
+     * (Re)read what is on the phone into the index. Runs each time Søg opens, so a list
+     * fetched in another tab meanwhile shows up; the old index answers until the new one lands.
+     */
+    private fun buildSearchIndex() {
+        searchIndexJob?.cancel()
+        _state.update { it.copy(search = it.search.copy(building = searchIndex.value == null)) }
+        searchIndexJob = viewModelScope.launch {
+            val items = withContext(Dispatchers.IO) { searchSources.load() }
+            val index = withContext(Dispatchers.Default) { SearchIndex.build(items) }
+            searchIndex.value = index
+            _state.update { it.copy(search = it.search.copy(building = false)) }
+        }
+    }
+
+    /**
+     * A row on Søg was tapped. Pages inside Mere and Katalog rows open here; Opgaver and Lektier
+     * go through [PendingOverviewTarget] (the shell switches tab). Returns the tab the screen
+     * should switch to, if any.
+     */
+    fun openSearchResult(target: SearchTarget): SearchTab? {
+        when (target) {
+            is SearchTarget.Page -> {
+                val page = target.page
+                page.tab?.let { return it }
+                page.catalogKind?.let { kind ->
+                    openDirectoryKind(kind)
+                    _state.update { it.copy(returnToSearch = true) }
+                    return null
+                }
+                navigate(moreDestinationFor(page) ?: return null)
+                _state.update { it.copy(returnToSearch = true) }
+            }
+            is SearchTarget.GradeSubject -> {
+                navigate(MoreDestination.GRADES)
+                _state.update { it.copy(returnToSearch = true) }
+            }
+            is SearchTarget.Assignment ->
+                pendingOverviewTarget.offer(NeedsYouRanking.Target.Assignment(target.id))
+            is SearchTarget.Homework ->
+                pendingOverviewTarget.offer(NeedsYouRanking.Target.Homework(target.id))
+            is SearchTarget.Message -> {
+                pendingMessageThread.offer(target.thread)
+                return SearchTab.MESSAGES
+            }
+            is SearchTarget.Directory -> {
+                val e = target.entity
+                when (e.kind) {
+                    DirectoryEntityKind.CLASS, DirectoryEntityKind.HOLD -> openDirectoryMembers(e)
+                    DirectoryEntityKind.ROOM -> openRoomSchedule(e)
+                    DirectoryEntityKind.STUDENT -> openStudentProfile(e)
+                    DirectoryEntityKind.TEACHER -> openPersonSheet(e)
+                    else -> Unit
+                }
+            }
+        }
+        return null
+    }
+
+    private fun moreDestinationFor(page: AppPage): MoreDestination? = when (page) {
+        AppPage.GRADES -> MoreDestination.GRADES
+        AppPage.ABSENCE -> MoreDestination.ABSENCE
+        AppPage.QUESTIONNAIRES -> MoreDestination.QUESTIONNAIRES
+        AppPage.DOCUMENTS -> MoreDestination.DOCUMENTS
+        AppPage.MODULE_STATS -> MoreDestination.MODULE_STATS
+        AppPage.TERM -> MoreDestination.TERM
+        AppPage.FREE_ROOMS -> MoreDestination.ROOMS
+        AppPage.STUDENT_CARD -> MoreDestination.STUDIEKORT
+        AppPage.SETTINGS -> MoreDestination.SETTINGS
+        AppPage.SUBJECT_COLORS -> MoreDestination.SUBJECT_COLORS
+        AppPage.NOTIFICATION_HISTORY -> MoreDestination.NOTIF_HISTORY
+        AppPage.REFERRAL -> MoreDestination.REFERRAL
+        else -> null
+    }
 
     fun onDirectoryQuery(q: String) {
         _state.update { it.copy(directoryQuery = q) }
