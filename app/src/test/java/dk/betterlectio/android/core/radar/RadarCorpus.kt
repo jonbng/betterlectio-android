@@ -39,9 +39,14 @@ object RadarCorpus {
         val variant: String,
         val expectHealth: ExpectHealth?,
         val golden: JsonObject,
+        /** The real fixture a synthetic one was generated from (manifest `derivedFrom`). */
+        val derivedFrom: String? = null,
     ) {
         val html: String by lazy { resource(fixture) }
         val isReal: Boolean get() = kind == "real"
+
+        /** Adversarial: the manifest says the contract must fail (SCHEMA.md `expectHealth`). */
+        val expectsFailure: Boolean get() = expectHealth?.result == "fail"
 
         /** Main row count the golden expects (0 for a real empty page, e.g. a new school year's grades). */
         val goldenRows: Int
@@ -81,6 +86,7 @@ object RadarCorpus {
                 variant = e["variant"]?.jsonPrimitive?.contentOrNull ?: "",
                 expectHealth = expect,
                 golden = json.parseToJsonElement(resource(e["golden"]!!.jsonPrimitive.content)).jsonObject,
+                derivedFrom = e["derivedFrom"]?.jsonPrimitive?.contentOrNull,
             )
         }
     }
@@ -142,6 +148,17 @@ object RadarCorpus {
 
     /** Serialize without pretty printing, so text and attributes reach the parser unchanged. */
     fun html(doc: Document): String = doc.outerHtml()
+
+    /** The Android parser's full result for a page (data classes, so `==` compares every field). */
+    fun model(entry: Entry, html: String = entry.html): Any = when (entry.page) {
+        "schedule-week" -> scheduleWeekOf(entry).let { (y, w) -> ScheduleParser.parseWeek(html, y, w) }
+        "grades-report" -> GradeParser.parse(html)
+        "fravaer-overview" -> AbsenceParser.parseOverview(html) to AbsenceParser.parseTotals(html)
+        "fravaer-aarsager" -> AbsenceParser.parseRegistrations(html)
+        "lektier" -> HomeworkParser.parse(html, LocalDate.of(2026, 12, 18))
+        "opgaver-list" -> AssignmentParser.parseList(html)
+        else -> error("no Android parser for ${entry.page}")
+    }
 
     fun judge(entry: Entry, html: String = entry.html): ParserRunVerdict {
         val runner = RUNNERS.getValue(entry.page)
