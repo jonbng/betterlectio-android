@@ -28,13 +28,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -49,12 +57,15 @@ import dk.betterlectio.android.feature.schedule.EventStatus
 import dk.betterlectio.android.feature.schedule.ScheduleEvent
 import dk.betterlectio.android.feature.schedule.lessonActivitySubtitle
 import dk.betterlectio.android.feature.schedule.ScheduleMultiDay
+import dk.betterlectio.android.feature.schedule.ScheduleQuickWins
 import dk.betterlectio.android.feature.schedule.timeLabelText
 import dk.betterlectio.android.ui.components.LeadingAccentBar
 import dk.betterlectio.android.ui.components.PersonAvatar
 import dk.betterlectio.android.ui.theme.scheduleWash
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.max
 
 // iOS professional timeline: ~1dp per minute, day starts 08:00
@@ -92,9 +103,16 @@ fun TimelineDayView(
     minuteHeight: Dp = 1.dp,
     /** Scrolls with the day (e.g. the 'I dag' overview on today's page). */
     header: (@Composable () -> Unit)? = null,
+    /** Dashed 'Fri · 10.05–11.40' rows between lessons (own schedule). */
+    showFreePeriods: Boolean = false,
+    /** 'Næste skoledag: …' under the header, or under the empty-day message. */
+    nextDayLine: (@Composable () -> Unit)? = null,
 ) {
     val allDay = events.filter { it.isAllDay }
     val timed = events.filter { !it.isAllDay }
+    val freePeriods = remember(timed, date, showFreePeriods) {
+        if (showFreePeriods) freePeriodsOn(timed, date) else emptyList()
+    }
 
     val layouts = remember(timed, date, dayStartHour) {
         calculateOverlapLayouts(timed, date, dayStartHour)
@@ -117,15 +135,16 @@ fun TimelineDayView(
         }
 
         if (timed.isEmpty()) {
-            if (header != null) {
+            if (header != null || nextDayLine != null) {
                 Column(
                     Modifier
                         .fillMaxWidth()
                         .weight(1f)
                         .verticalScroll(scroll),
                 ) {
-                    header()
+                    header?.invoke()
                     if (allDay.isEmpty()) EmptyDayState(Modifier.fillMaxWidth())
+                    nextDayLine?.invoke()
                 }
             } else if (allDay.isEmpty()) {
                 EmptyDayState(Modifier.fillMaxSize())
@@ -140,6 +159,7 @@ fun TimelineDayView(
                 .verticalScroll(scroll),
         ) {
             header?.invoke()
+            nextDayLine?.invoke()
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -179,6 +199,21 @@ fun TimelineDayView(
                                     ),
                             )
                         }
+                    }
+
+                    // Free periods sit under the cards in the lane, between two lessons.
+                    freePeriods.forEach { period ->
+                        val startMin = minuteOfDay(period.start) - dayStartHour * 60
+                        val endMin = minuteOfDay(period.end) - dayStartHour * 60
+                        if (startMin < 0 || endMin <= startMin) return@forEach
+                        FreePeriodBlock(
+                            period = period,
+                            modifier = Modifier
+                                .zIndex(0.5f)
+                                .offset(x = TimeGutter + 2.dp, y = minuteHeight * startMin + 3.dp)
+                                .width((laneWidth - 4.dp).coerceAtLeast(24.dp))
+                                .height((minuteHeight * (endMin - startMin) - 6.dp).coerceAtLeast(20.dp)),
+                        )
                     }
 
                     // Cancelled leftovers paint first so live/changed cards stay opaque,
@@ -575,17 +610,25 @@ fun StandardDayList(
     modifier: Modifier = Modifier,
     /** Scrolls with the day (e.g. the 'I dag' overview on today's page). */
     header: (@Composable () -> Unit)? = null,
+    /** The day shown, for dashed 'Fri' rows between lessons; null shows none. */
+    freePeriodsDate: LocalDate? = null,
+    /** 'Næste skoledag: …' under the header, or under the empty-day message. */
+    nextDayLine: (@Composable () -> Unit)? = null,
 ) {
     val allDay = events.filter { it.isAllDay }
     val timed = events.filter { !it.isAllDay }
     val scheme = MaterialTheme.colorScheme
     val scroll = rememberScrollState()
+    val freePeriods = remember(timed, freePeriodsDate) {
+        freePeriodsDate?.let { freePeriodsOn(timed, it) }.orEmpty()
+    }
 
     if (events.isEmpty()) {
-        if (header != null) {
+        if (header != null || nextDayLine != null) {
             Column(modifier.fillMaxSize().verticalScroll(scroll)) {
-                header()
+                header?.invoke()
                 EmptyDayState(Modifier.fillMaxWidth())
+                nextDayLine?.invoke()
             }
         } else {
             EmptyDayState(modifier.fillMaxSize())
@@ -599,6 +642,7 @@ fun StandardDayList(
             .verticalScroll(scroll),
     ) {
         header?.invoke()
+        nextDayLine?.invoke()
         Column(
             Modifier
                 .fillMaxWidth()
@@ -613,7 +657,15 @@ fun StandardDayList(
                     onEventClick = onEventClick,
                 )
             }
+            val pendingFree = freePeriods.toMutableList()
             timed.forEach { event ->
+                // A free period goes right before the first lesson that starts after it.
+                event.start?.let { start ->
+                    pendingFree.filter { !it.end.isAfter(start) }.forEach { period ->
+                        FreePeriodBlock(period, Modifier.fillMaxWidth().height(40.dp))
+                        pendingFree.remove(period)
+                    }
+                }
                 val accent = accentFor(event)
                 val cancelled = event.status == EventStatus.CANCELLED
                 val bg = if (cancelled) {
@@ -701,5 +753,87 @@ fun StandardDayList(
             }
             Spacer(Modifier.height(80.dp))
         }
+    }
+}
+
+// ── Free periods ('Fri · 10.05–11.40 (1 t 35 min)') ───────────────────────────
+
+private fun minuteOfDay(t: LocalDateTime): Int = t.hour * 60 + t.minute
+
+/** The page's free periods: only lessons that start on [date] (no multi-day copies). */
+private fun freePeriodsOn(timed: List<ScheduleEvent>, date: LocalDate): List<ScheduleQuickWins.FreePeriod> =
+    ScheduleQuickWins.freePeriods(timed.filter { it.start?.toLocalDate() == date })
+
+/** "10.05" (Danish) / "10:05". */
+@Composable
+@ReadOnlyComposable
+internal fun quickClock(t: LocalDateTime): String =
+    stringResource(R.string.schedule_qw_clock, t.hour, t.minute)
+
+/** "1 t 35 min", "2 t", "40 min". */
+@Composable
+@ReadOnlyComposable
+internal fun quickDuration(minutes: Int): String {
+    val (h, m) = ScheduleQuickWins.splitMinutes(minutes)
+    return when {
+        h == 0 -> stringResource(R.string.schedule_qw_duration_min, m)
+        m == 0 -> stringResource(R.string.schedule_qw_duration_h, h)
+        else -> stringResource(R.string.schedule_qw_duration_h_min, h, m)
+    }
+}
+
+/** "tir. 15/12". */
+@Composable
+@ReadOnlyComposable
+internal fun quickShortDate(date: LocalDate): String {
+    val days = stringArrayResource(R.array.schedule_qw_weekday_short)
+    return stringResource(
+        R.string.schedule_qw_short_date,
+        days[date.dayOfWeek.value - 1],
+        date.dayOfMonth,
+        date.monthValue,
+    )
+}
+
+/** "mandag 4. januar", in the language the strings are in (not the device's). */
+@Composable
+@ReadOnlyComposable
+internal fun quickLongDate(date: LocalDate): String {
+    val locale = Locale.forLanguageTag(stringResource(R.string.schedule_qw_locale_tag))
+    return DateTimeFormatter.ofPattern(stringResource(R.string.schedule_qw_next_day_pattern), locale).format(date)
+}
+
+@Composable
+private fun FreePeriodBlock(period: ScheduleQuickWins.FreePeriod, modifier: Modifier = Modifier) {
+    val start = quickClock(period.start)
+    val end = quickClock(period.end)
+    val label = stringResource(R.string.schedule_qw_free, start, end, quickDuration(period.minutes))
+    val spoken = stringResource(R.string.schedule_qw_free_a11y, start, end)
+    val outline = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+    Box(
+        modifier
+            .clearAndSetSemantics { contentDescription = spoken }
+            .drawBehind {
+                val dash = 5.dp.toPx()
+                drawRoundRect(
+                    color = outline,
+                    cornerRadius = CornerRadius(12.dp.toPx()),
+                    style = Stroke(
+                        width = 1.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash * 0.8f)),
+                    ),
+                )
+            }
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

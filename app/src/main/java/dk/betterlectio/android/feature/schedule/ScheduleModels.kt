@@ -11,6 +11,8 @@ data class ScheduleEvent(
     /** Teacher's own lesson title from the tooltip (e.g. "Kemi workshop"); display only. */
     val activityTitle: String? = null,
     val team: String = "",
+    /** Lectio hold id from the brick's context card (`HE…`); first one when a brick has several. */
+    val holdId: String? = null,
     val teacher: String? = null,
     /** Lectio teacher context-card id without `T` prefix (iOS parity). */
     val teacherId: String? = null,

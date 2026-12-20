@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Skema quick wins: jump to date, free periods, next school day, prev/next on a hold. -->
+    <string name="schedule_qw_locale_tag">da</string>
+    <string name="schedule_qw_goto_title">Gå til dato</string>
+    <string name="schedule_qw_goto_confirm">Gå til</string>
+    <string name="schedule_qw_goto_today">I dag</string>
+    <string name="schedule_qw_goto_click_label">vælg en dato</string>
+    <string name="schedule_qw_clock">%1$d.%2$02d</string>
+    <string name="schedule_qw_free">Fri · %1$s–%2$s (%3$s)</string>
+    <string name="schedule_qw_free_a11y">Fri fra %1$s til %2$s</string>
+    <string name="schedule_qw_duration_min">%1$d min</string>
+    <string name="schedule_qw_duration_h">%1$d t</string>
+    <string name="schedule_qw_duration_h_min">%1$d t %2$d min</string>
+    <string name="schedule_qw_next_day_pattern">EEEE d. MMMM</string>
+    <string name="schedule_qw_next_day">Næste skoledag: %1$s · %2$s kl. %3$s</string>
+    <string name="schedule_qw_next_day_none">Ingen moduler de næste 3 uger</string>
+    <string name="schedule_qw_prev">‹ Forrige %1$s · %2$s</string>
+    <string name="schedule_qw_next">Næste · %1$s ›</string>
+    <string name="schedule_qw_prev_a11y">Forrige %1$s, %2$s</string>
+    <string name="schedule_qw_next_a11y">Næste %1$s, %2$s</string>
+    <string name="schedule_qw_short_date">%1$s %2$d/%3$d</string>
+    <string-array name="schedule_qw_weekday_short">
+        <item>man.</item>
+        <item>tir.</item>
+        <item>ons.</item>
+        <item>tor.</item>
+        <item>fre.</item>
+        <item>lør.</item>
+        <item>søn.</item>
+    </string-array>
+</resources>

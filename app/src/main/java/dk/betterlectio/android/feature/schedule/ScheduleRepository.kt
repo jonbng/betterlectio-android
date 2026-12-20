@@ -49,6 +49,8 @@ class ScheduleRepository @Inject constructor(
         year: Int = LectioDateUtils.isoWeekYear(),
         week: Int = LectioDateUtils.isoWeek(),
         forceRefresh: Boolean = false,
+        /** Look-ahead loads pass [FetchPriority.Opportunistic] so they wait for real work. */
+        priority: FetchPriority = FetchPriority.Important,
     ): AppResult<ScheduleWeek> {
         val student = session.currentStudent
             ?: return AppResult.Failure(AppError.Unauthorized)
@@ -70,7 +72,7 @@ class ScheduleRepository @Inject constructor(
         val path =
             "SkemaNy.aspx?type=elev&elevid=${student.studentId}&week=$weekParam"
 
-        return when (val res = client.get(path, FetchPriority.Important)) {
+        return when (val res = client.get(path, priority)) {
             is AppResult.Failure -> {
                 cache.get(cacheKey)?.let { html ->
                     return AppResult.Success(

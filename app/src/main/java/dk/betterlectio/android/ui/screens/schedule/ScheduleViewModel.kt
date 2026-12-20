@@ -11,6 +11,7 @@ import dk.betterlectio.android.R
 import dk.betterlectio.android.core.analytics.AppAnalytics
 import dk.betterlectio.android.BuildConfig
 import dk.betterlectio.android.core.i18n.UiText
+import dk.betterlectio.android.core.lectio.model.FetchPriority
 import dk.betterlectio.android.core.lectio.scrape.LectioUrls
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppError
@@ -83,6 +84,11 @@ data class ScheduleUiState(
     /** Warnings the student must actually read (an unconfirmed save) stay up longer. */
     val snackbarLong: Boolean = false,
     val error: AppError? = null,
+    /**
+     * Mondays of weeks a look-ahead ('Næste skoledag', ‹ Forrige / Næste ›) couldn't load.
+     * Not retried until a pull-to-refresh, and never shown as 'no lessons'.
+     */
+    val lookAheadFailedWeeks: Set<LocalDate> = emptySet(),
 )
 
 @HiltViewModel
@@ -177,6 +183,7 @@ class ScheduleViewModel @Inject constructor(
     }
 
     fun refresh(force: Boolean = false) {
+        if (force) _state.update { it.copy(lookAheadFailedWeeks = emptySet()) }
         val date = _state.value.selectedDate
         ensureWeekLoaded(date, force = force, setAsPrimary = true)
         ensureWeekLoaded(date.minusWeeks(1), force = force)
@@ -235,6 +242,59 @@ class ScheduleViewModel @Inject constructor(
     }
 
     private fun weekKey(year: Int, week: Int) = "$year-$week"
+
+    /** 'Gå til dato' in the Skema title. Loads the week through the normal path. */
+    fun goToDate(date: LocalDate) {
+        PostHog.capture(
+            event = "schedule_goto_date",
+            properties = mapOf("days_from_today" to java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), date)),
+        )
+        selectDate(date)
+    }
+
+    /** Tap on 'Næste skoledag: …'. */
+    fun openNextSchoolDay(date: LocalDate) {
+        PostHog.capture(event = "schedule_next_school_day_tapped")
+        selectDate(date)
+    }
+
+    /** ‹ Forrige / Næste › in the lesson sheet: swap the lesson in place. */
+    fun openHoldNeighbour(event: ScheduleEvent, direction: String) {
+        PostHog.capture(event = "lesson_hold_neighbour_opened", properties = mapOf("direction" to direction))
+        selectEvent(event)
+    }
+
+    /**
+     * Loads the week holding [date] for a look-ahead: read-only (a plain schedule GET, cache
+     * first), low priority so it waits behind anything the student is looking at, and gated:
+     * nothing while the primary week is still loading, nothing for a week already in memory,
+     * in flight, or failed. Callers only ask for days inside their bounded window
+     * ([dk.betterlectio.android.feature.schedule.ScheduleQuickWins.LOOK_AHEAD_DAYS]).
+     */
+    fun lookAhead(date: LocalDate) {
+        val y = LectioDateUtils.isoWeekYear(date)
+        val w = LectioDateUtils.isoWeek(date)
+        val key = weekKey(y, w)
+        val monday = LectioDateUtils.weekStart(y, w)
+        val s = _state.value
+        if (s.loading || session.currentStudent == null) return
+        if (monday in s.lookAheadFailedWeeks || weekCache.containsKey(key)) return
+        if (!loadingWeeks.add(key)) return
+        viewModelScope.launch {
+            when (val res = repository.loadWeek(y, w, forceRefresh = false, priority = FetchPriority.Opportunistic)) {
+                is AppResult.Success -> {
+                    weekCache[key] = res.data
+                    mergeWeekIntoState(res.data, setAsPrimary = false)
+                    wearPublisher.publishWeeks(weekCache.values)
+                }
+                is AppResult.Failure -> _state.update {
+                    it.copy(lookAheadFailedWeeks = it.lookAheadFailedWeeks + monday)
+                }
+            }
+            loadingWeeks.remove(key)
+            if (pendingNetworkRefresh.remove(key)) ensureWeekLoaded(date, force = true)
+        }
+    }
 
     private fun ensureWeekLoaded(
         date: LocalDate,
