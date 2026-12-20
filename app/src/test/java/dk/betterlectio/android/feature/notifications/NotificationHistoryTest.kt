@@ -108,4 +108,32 @@ class NotificationHistoryTest {
         assertEquals(false, NotificationCheckStatus(checkedAtMs = 30, pausedAtMs = 20).paused)
         assertEquals(true, NotificationCheckStatus(pausedAtMs = 20).paused)
     }
+
+    @Test
+    fun signing_in_again_lifts_the_pause_before_the_next_worker_run() {
+        val status = mutableMapOf("s1" to NotificationCheckStatus(checkedAtMs = 10))
+        val tracker = NotificationPauseOnSignIn { id -> status[id] = status.getValue(id).signedIn() }
+        tracker.onSignedInStudent("s1")
+
+        // The worker hits a logged-out Lectio; the same failure signs the student out.
+        status["s1"] = status.getValue("s1").copy(pausedAtMs = 20)
+        tracker.onSignedInStudent(null)
+        assertEquals(true, status.getValue("s1").paused)
+
+        // Signing back in: no periodic run has recorded a check yet, but the centre is not paused.
+        tracker.onSignedInStudent("s1")
+        assertEquals(false, status.getValue("s1").paused)
+        assertEquals(10L, status.getValue("s1").checkedAtMs)
+    }
+
+    @Test
+    fun a_restored_session_on_cold_start_counts_as_signed_in() {
+        val cleared = mutableListOf<String>()
+        val tracker = NotificationPauseOnSignIn { cleared += it }
+        tracker.onSignedInStudent(null) // Loading
+        tracker.onSignedInStudent("s1")
+        tracker.onSignedInStudent("s1") // same student again (profile refresh): nothing new
+        tracker.onSignedInStudent("s2") // switched student
+        assertEquals(listOf("s1", "s2"), cleared)
+    }
 }

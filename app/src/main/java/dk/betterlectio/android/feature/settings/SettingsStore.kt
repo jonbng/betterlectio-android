@@ -10,6 +10,7 @@ import dk.betterlectio.android.core.model.Student
 import dk.betterlectio.android.feature.notifications.NotificationCheckStatus
 import dk.betterlectio.android.feature.notifications.NotificationEntry
 import dk.betterlectio.android.feature.notifications.NotificationHistory
+import dk.betterlectio.android.feature.notifications.NotificationPauseOnSignIn
 import dk.betterlectio.android.feature.schedule.EventStatus
 import dk.betterlectio.android.feature.schedule.ScheduleEvent
 import dk.betterlectio.android.feature.supabase.SupabaseSubjectMapping
@@ -165,7 +166,11 @@ class SettingsStore @Inject constructor(
         // Whose notification centre is shown follows the signed-in student.
         scope.launch {
             runCatching {
-                sessionProvider.get().authState.collect { refreshNotificationStudent() }
+                val pauseOnSignIn = NotificationPauseOnSignIn(::clearNotificationPause)
+                sessionProvider.get().authState.collect { state ->
+                    pauseOnSignIn.onSignedInStudent((state as? AuthState.Authenticated)?.student?.studentId)
+                    refreshNotificationStudent()
+                }
             }.onFailure { Timber.w(it, "SettingsStore: could not follow the signed-in student") }
         }
         SubjectMapper.mappingProvider = { key -> _lessonMappings.value[key] }
@@ -675,6 +680,12 @@ class SettingsStore @Inject constructor(
     fun recordNotificationPause(studentId: String, atMs: Long = System.currentTimeMillis()) {
         prefs.edit { putLong(pausedAtKey(studentId), atMs) }
         updateCheckStatus(studentId) { it.copy(pausedAtMs = atMs) }
+    }
+
+    /** [studentId] signed in again: drop a pause the worker recorded while Lectio was logged out. */
+    fun clearNotificationPause(studentId: String) {
+        prefs.edit { remove(pausedAtKey(studentId)) }
+        updateCheckStatus(studentId) { it.signedIn() }
     }
 
     /** Re-reads whose centre is shown; call when the signed-in student may have changed. */

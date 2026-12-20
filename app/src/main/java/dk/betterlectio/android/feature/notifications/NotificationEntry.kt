@@ -174,6 +174,27 @@ data class NotificationCheckStatus(
     /** Paused when the newest thing the worker saw was a logged-out Lectio. */
     val paused: Boolean
         get() = pausedAtMs != null && (checkedAtMs == null || pausedAtMs > checkedAtMs)
+
+    /** The student signed in again, so Lectio is no longer logged out. */
+    fun signedIn(): NotificationCheckStatus = copy(pausedAtMs = null)
+}
+
+/**
+ * Lifts the "Lectio er logget ud" pause when a student signs in again.
+ *
+ * The worker records the pause on the same failure that makes the app sign the student
+ * out, so the centre (only reachable while signed in) would otherwise show the pause right
+ * after the student signed back in, until the next periodic run (15 min, longer under Doze).
+ * Fed the signed-in student id (null when signed out) on every auth state change; calls
+ * [clearPause] when a student becomes signed in, restored sessions on cold start included.
+ */
+class NotificationPauseOnSignIn(private val clearPause: (studentId: String) -> Unit) {
+    private var signedInStudentId: String? = null
+
+    fun onSignedInStudent(studentId: String?) {
+        if (studentId != null && studentId != signedInStudentId) clearPause(studentId)
+        signedInStudentId = studentId
+    }
 }
 
 /**
