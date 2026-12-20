@@ -322,7 +322,7 @@ class MessageRepository @Inject constructor(
     ): AppResult<Unit> {
         if (session.currentStudent?.isDemo == true) {
             val attNote = if (attachments.isEmpty()) "" else " (+${attachments.size} filer)"
-            settings.appendNotificationHistory("Svar sendt (demo): ${thread.topic}$attNote")
+            settings.appendOwnActionReceipt("Svar sendt (demo): ${thread.topic}$attNote")
             return AppResult.Success(Unit)
         }
         // Seed reply form from the same iOS thread-open HTML (not type=showthread).
@@ -417,7 +417,7 @@ class MessageRepository @Inject constructor(
                             }
                         }
                         invalidateMessageListCache()
-                        settings.appendNotificationHistory("Svar sendt: ${thread.topic}")
+                        settings.appendOwnActionReceipt("Svar sendt: ${thread.topic}")
                         AppResult.Success(Unit)
                     }
                     is AppResult.Failure -> post
@@ -917,8 +917,8 @@ class MessageRepository @Inject constructor(
             } else {
                 " (+${draft.attachments.joinToString { it.displayName }})"
             }
-            settings.appendNotificationHistory(
-                "Ny besked (demo) til ${draft.recipientNames.joinToString()}: ${draft.subject}$attNote",
+            settings.appendOwnActionReceipt(
+                "Besked sendt (demo) til ${draft.recipientNames.joinToString()}: ${draft.subject}$attNote",
             )
             return AppResult.Success(Unit)
         }
@@ -1052,7 +1052,7 @@ class MessageRepository @Inject constructor(
                     )
                 }
                 invalidateMessageListCache()
-                settings.appendNotificationHistory("Ny besked: ${draft.subject}")
+                settings.appendOwnActionReceipt("Besked sendt: ${draft.subject}")
                 return AppResult.Success(Unit)
             }
         }

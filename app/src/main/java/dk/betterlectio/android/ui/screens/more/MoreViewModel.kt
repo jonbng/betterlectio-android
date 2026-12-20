@@ -566,7 +566,7 @@ class MoreViewModel @Inject constructor(
             when (val res = absenceRepo.updateCause(editor.registration.id, causeValue, note)) {
                 is AppResult.Success -> {
                     PostHog.capture(event = "absence_cause_updated")
-                    settings.appendNotificationHistory(
+                    settings.appendOwnActionReceipt(
                         appContext.getString(R.string.msg_absence_cause_history, label),
                     )
                     _state.update {

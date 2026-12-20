@@ -10,7 +10,6 @@ import dk.betterlectio.android.core.model.Student
 import dk.betterlectio.android.feature.notifications.NotificationCheckStatus
 import dk.betterlectio.android.feature.notifications.NotificationEntry
 import dk.betterlectio.android.feature.notifications.NotificationHistory
-import dk.betterlectio.android.feature.notifications.NotificationKind
 import dk.betterlectio.android.feature.schedule.EventStatus
 import dk.betterlectio.android.feature.schedule.ScheduleEvent
 import dk.betterlectio.android.feature.supabase.SupabaseSubjectMapping
@@ -642,10 +641,13 @@ class SettingsStore @Inject constructor(
         updateHistory(entry.studentId) { listOf(entry) + it }
     }
 
-    /** Plain line from older call sites (sent-message receipts): an OTHER entry without a target. */
-    fun appendNotificationHistory(entry: String) {
+    /**
+     * A receipt for the student's own action (reply/message sent, absence cause saved): an
+     * OTHER entry without a target, stored already read so it never counts as unread.
+     */
+    fun appendOwnActionReceipt(text: String) {
         val studentId = activeHistoryStudentId() ?: return
-        appendNotification(NotificationEntry.create(studentId, NotificationKind.OTHER, entry))
+        appendNotification(NotificationHistory.ownActionReceipt(studentId, text))
     }
 
     fun markNotificationRead(id: String) {

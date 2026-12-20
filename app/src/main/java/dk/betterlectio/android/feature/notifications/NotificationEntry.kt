@@ -150,6 +150,7 @@ data class NotificationEntry(
             body: String = "",
             target: NotificationTarget = NotificationTarget.None,
             postedAt: Long = System.currentTimeMillis(),
+            read: Boolean = false,
         ) = NotificationEntry(
             id = UUID.randomUUID().toString(),
             studentId = studentId,
@@ -158,6 +159,7 @@ data class NotificationEntry(
             body = body,
             target = target,
             postedAt = postedAt,
+            read = read,
         )
     }
 }
@@ -239,4 +241,21 @@ object NotificationHistory {
         entries.map { if (it.read) it else it.copy(read = true) }
 
     fun unreadCount(entries: List<NotificationEntry>): Int = entries.count { !it.read }
+
+    /**
+     * A receipt for something the student did themselves (reply sent, message sent, absence
+     * cause saved). Kept in the centre as a log line, but born read: it is not news to the
+     * student, so it must never light up the badge or show bold next to real incoming rows.
+     */
+    fun ownActionReceipt(
+        studentId: String,
+        text: String,
+        postedAt: Long = System.currentTimeMillis(),
+    ): NotificationEntry = NotificationEntry.create(
+        studentId = studentId,
+        kind = NotificationKind.OTHER,
+        title = text,
+        postedAt = postedAt,
+        read = true,
+    )
 }

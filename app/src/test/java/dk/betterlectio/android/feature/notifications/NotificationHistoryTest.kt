@@ -82,6 +82,26 @@ class NotificationHistoryTest {
     }
 
     @Test
+    fun own_action_receipts_never_change_the_unread_count() {
+        val list = listOf(entry("a", now), entry("b", now - 1), entry("c", now - 2, read = true))
+        val before = NotificationHistory.unreadCount(list)
+        val receipts = listOf("Svar sendt: Ekskursion", "Besked sendt: Fravær i morgen", "Fraværsårsag gemt: Syg")
+            .mapIndexed { i, text -> NotificationHistory.ownActionReceipt("s1", text, postedAt = now + 1 + i) }
+        val after = NotificationHistory.prune(receipts + list, now + 10)
+
+        assertEquals(before, NotificationHistory.unreadCount(after))
+        assertEquals(0, NotificationHistory.unreadCount(receipts))
+        receipts.forEach {
+            assertTrue(it.read)
+            assertEquals(NotificationKind.OTHER, it.kind)
+            assertEquals(NotificationTarget.None, it.target)
+        }
+        // Still listed in the centre as a log line, and read after a JSON round trip.
+        assertEquals(6, after.size)
+        assertEquals(before, NotificationHistory.unreadCount(NotificationHistory.decode(NotificationHistory.encode(after))))
+    }
+
+    @Test
     fun status_is_paused_only_when_the_newest_run_found_lectio_logged_out() {
         assertEquals(false, NotificationCheckStatus().paused)
         assertEquals(true, NotificationCheckStatus(checkedAtMs = 10, pausedAtMs = 20).paused)
