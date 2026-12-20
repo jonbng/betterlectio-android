@@ -471,8 +471,13 @@ private fun HomeworkDetailPane(
     val detailFailedText = stringResource(R.string.homework_detail_failed)
     LaunchedEffect(detailFailed) {
         if (detailFailed) {
-            onDetailFailedShown()
-            snackbarHostState.showSnackbar(detailFailedText)
+            // Consume only after the snackbar is gone: resetting the flag first
+            // flips this effect's key and cancels showSnackbar within a frame.
+            try {
+                snackbarHostState.showSnackbar(detailFailedText)
+            } finally {
+                onDetailFailedShown()
+            }
         }
     }
     val linkedTasks = item.linkedTasks
