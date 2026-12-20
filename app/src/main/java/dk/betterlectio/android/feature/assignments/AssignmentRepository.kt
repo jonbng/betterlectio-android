@@ -9,6 +9,7 @@ import dk.betterlectio.android.core.lectio.scrape.LectioUrls
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
+import dk.betterlectio.android.core.result.orStaleCopy
 import dk.betterlectio.android.core.radar.ParserRadar
 import dk.betterlectio.android.core.radar.RadarInputs
 import dk.betterlectio.android.core.radar.RadarLayout
@@ -32,9 +33,10 @@ class AssignmentRepository @Inject constructor(
             cache.get(key)?.let { return AppResult.Success(AssignmentParser.parseList(it)) }
         }
         return when (val res = client.get("OpgaverElev.aspx")) {
+            // Lectio unreachable: the saved list, marked stale. Logged out: the failure.
             is AppResult.Failure -> {
-                cache.get(key)?.let { return AppResult.Success(AssignmentParser.parseList(it)) }
-                res
+                val saved = cache.getWithMeta(key)
+                res.orStaleCopy(saved?.updatedAtMs) { AssignmentParser.parseList(saved!!.value) }
             }
             is AppResult.Success -> {
                 ParserRadar.parse(RadarLayout.OPGAVER, res.data.body, student, RadarInputs::opgaver) {
@@ -84,11 +86,12 @@ class AssignmentRepository @Inject constructor(
             return AppResult.Success(AssignmentParser.parseDetail(cached.value, item, student.studentId, pageUrl))
         }
         return when (val res = client.get(path)) {
-            // An older copy beats nothing; without one, say so (the sheet shows 'Prøv igen')
-            // instead of passing off the overview row as an assignment with no description.
-            is AppResult.Failure -> cached
-                ?.let { AppResult.Success(AssignmentParser.parseDetail(it.value, item, student.studentId, pageUrl)) }
-                ?: res
+            // An older copy beats nothing (marked stale, never after a logout); without one,
+            // say so (the sheet shows 'Prøv igen') instead of passing off the overview row as
+            // an assignment with no description.
+            is AppResult.Failure -> res.orStaleCopy(cached?.updatedAtMs) {
+                AssignmentParser.parseDetail(cached!!.value, item, student.studentId, pageUrl)
+            }
             is AppResult.Success -> {
                 cache.put(cacheKey, res.data.body)
                 AppResult.Success(AssignmentParser.parseDetail(res.data.body, item, student.studentId, pageUrl))

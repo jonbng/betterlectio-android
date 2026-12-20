@@ -8,6 +8,7 @@ import dk.betterlectio.android.core.analytics.AppAnalytics
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
+import dk.betterlectio.android.core.result.Stale
 import dk.betterlectio.android.core.cache.CacheFreshness
 import dk.betterlectio.android.feature.forside.NeedsYouRanking
 import dk.betterlectio.android.feature.forside.PendingOverviewTarget
@@ -34,6 +35,10 @@ data class HomeworkUiState(
     val groups: List<HomeworkDayGroup> = emptyList(),
     val selected: HomeworkItem? = null,
     val error: AppError? = null,
+    /** The list is an older saved copy: Lectio could not be reached. */
+    val stale: Stale? = null,
+    /** The open homework's full text could not be loaded (one-shot snackbar in the sheet). */
+    val detailFailed: Boolean = false,
 )
 
 @HiltViewModel
@@ -117,6 +122,7 @@ class HomeworkViewModel @Inject constructor(
                         loading = false,
                         items = res.data,
                         groups = res.data.groupedByDate(),
+                        stale = res.stale,
                     )
                     }
                 }
@@ -163,15 +169,26 @@ class HomeworkViewModel @Inject constructor(
         detailJob?.cancel()
         detailJob = null
         if (item == null) {
-            _state.update { it.copy(selected = null) }
+            _state.update { it.copy(selected = null, detailFailed = false) }
             return
         }
-        _state.update { it.copy(selected = item) }
+        _state.update { it.copy(selected = item, detailFailed = false) }
         detailJob = viewModelScope.launch {
-            when (val res = repository.loadDetail(item)) {
-                is AppResult.Success -> _state.update { it.copy(selected = res.data) }
-                is AppResult.Failure -> Unit
+            val res = repository.loadDetail(item)
+            _state.update { s ->
+                // Dropped when the sheet closed or another homework opened meanwhile.
+                if (s.selected?.id != item.id) return@update s
+                when (res) {
+                    is AppResult.Success -> s.copy(selected = res.data)
+                    // The summary row stays; say the full text is missing.
+                    is AppResult.Failure -> s.copy(detailFailed = true)
+                }
             }
         }
+    }
+
+    /** The sheet showed the "couldn't load" snackbar. */
+    fun consumeDetailFailed() {
+        _state.update { it.copy(detailFailed = false) }
     }
 }

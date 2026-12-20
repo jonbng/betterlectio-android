@@ -5,6 +5,7 @@ import dk.betterlectio.android.core.lectio.LectioClient
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
+import dk.betterlectio.android.core.result.orStaleCopy
 import dk.betterlectio.android.core.radar.ParserRadar
 import dk.betterlectio.android.core.radar.RadarInputs
 import dk.betterlectio.android.core.radar.RadarLayout
@@ -36,7 +37,15 @@ class GradeRepository @Inject constructor(
         var lastFailure: AppResult.Failure? = null
         for (path in paths) {
             when (val res = client.get(path)) {
-                is AppResult.Failure -> lastFailure = res
+                is AppResult.Failure -> {
+                    lastFailure = res
+                    // Another URL won't help when the session or network is the problem.
+                    if (res.error is AppError.SessionExpired || res.error is AppError.Unauthorized ||
+                        res.error is AppError.Offline || res.error is AppError.RobotDetection
+                    ) {
+                        break
+                    }
+                }
                 is AppResult.Success -> {
                     // Cached only once it parses: a page the parser throws on must not
                     // keep failing from the cache.
@@ -46,8 +55,10 @@ class GradeRepository @Inject constructor(
                 }
             }
         }
-        cache.get(key)?.let { return AppResult.Success(GradeParser.parse(it)) }
-        return lastFailure ?: AppResult.Failure(AppError.Unknown("Kunne ikke hente karakterer"))
+        // Lectio unreachable: the saved report, marked stale. Logged out: the failure.
+        val failure = lastFailure ?: AppResult.Failure(AppError.Unknown("Kunne ikke hente karakterer"))
+        val saved = cache.getWithMeta(key)
+        return failure.orStaleCopy(saved?.updatedAtMs) { GradeParser.parse(saved!!.value) }
     }
 
     suspend fun loadSubjectDetail(

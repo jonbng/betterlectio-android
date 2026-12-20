@@ -65,6 +65,11 @@ import dk.betterlectio.android.R
 import dk.betterlectio.android.core.i18n.asString
 import dk.betterlectio.android.core.i18n.toUiText
 import dk.betterlectio.android.core.result.AppError
+import dk.betterlectio.android.core.result.Stale
+import dk.betterlectio.android.feature.forside.NeedsYouRanking
+import dk.betterlectio.android.ui.components.StaleBanner
+import dk.betterlectio.android.ui.components.StaleWritesHint
+import androidx.compose.runtime.LaunchedEffect
 import dk.betterlectio.android.feature.absence.AbsenceChartSeries
 import dk.betterlectio.android.feature.absence.AbsenceForecast
 import dk.betterlectio.android.feature.absence.AbsenceOverview
@@ -98,6 +103,11 @@ internal fun AbsenceScreenContent(
     error: AppError?,
     limitPercent: Double,
     editor: AbsenceCauseEditor?,
+    /** Fravær is a saved copy (Lectio unreachable): banner on top, editing off. */
+    stale: Stale? = null,
+    /** Switch to this tab once (from 'Brug for dig'), then report it via [onTabRequestHandled]. */
+    tabRequest: AbsenceTabRequest? = null,
+    onTabRequestHandled: (AbsenceTabRequest) -> Unit = {},
     displaySubject: (String) -> String,
     onRetry: () -> Unit,
     onSetLimit: (Double) -> Unit,
@@ -114,9 +124,16 @@ internal fun AbsenceScreenContent(
         return
     }
 
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by remember { mutableIntStateOf(tabRequest?.tab ?: 0) }
+    LaunchedEffect(tabRequest) {
+        tabRequest?.let {
+            tab = it.tab
+            onTabRequestHandled(it)
+        }
+    }
 
     Column(modifier.fillMaxSize()) {
+        stale?.let { StaleBanner(stale = it, refreshing = loading, onRetry = onRetry) }
         PrimaryTabRow(selectedTabIndex = tab) {
             Tab(
                 selected = tab == 0,
@@ -147,7 +164,8 @@ internal fun AbsenceScreenContent(
             else -> AbsenceRegistrationsTab(
                 overview = overview,
                 displaySubject = displaySubject,
-                onEdit = onEdit,
+                // Editing needs Lectio: off while showing a saved copy.
+                onEdit = if (stale == null) onEdit else null,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -163,6 +181,15 @@ internal fun AbsenceScreenContent(
         )
     }
 }
+
+/** The Fravær tab to open for a 'Brug for dig' target: Registreringer (1) for missing causes. */
+internal fun initialAbsenceTab(target: NeedsYouRanking.Target?): Int = when (target) {
+    NeedsYouRanking.Target.Absence -> ABSENCE_TAB_REGISTRATIONS
+    else -> ABSENCE_TAB_OVERVIEW
+}
+
+internal const val ABSENCE_TAB_OVERVIEW = 0
+internal const val ABSENCE_TAB_REGISTRATIONS = 1
 
 /** Whole numbers without decimals ("10"), otherwise one decimal in the device locale ("7,5"). */
 internal fun formatLimit(value: Double): String =
@@ -538,7 +565,8 @@ internal fun AbsenceStatCard(
 internal fun AbsenceRegistrationsTab(
     overview: AbsenceOverview?,
     displaySubject: (String) -> String,
-    onEdit: (AbsenceRegistration) -> Unit,
+    /** Null while editing is off (a saved copy): rows are read-only with a hint. */
+    onEdit: ((AbsenceRegistration) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val missing = overview?.missingReasons.orEmpty()
@@ -560,6 +588,11 @@ internal fun AbsenceRegistrationsTab(
     }
 
     LazyColumn(modifier = modifier) {
+        if (onEdit == null) {
+            item(key = "writes-off") {
+                StaleWritesHint(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            }
+        }
         if (missing.isNotEmpty()) {
             item {
                 SectionHeader(
@@ -570,7 +603,7 @@ internal fun AbsenceRegistrationsTab(
                 AbsenceRegistrationRow(
                     reg = reg,
                     displaySubject = displaySubject,
-                    onClick = { onEdit(reg) },
+                    onClick = onEdit?.let { edit -> { edit(reg) } },
                 )
                 AppListDivider()
             }
@@ -585,7 +618,7 @@ internal fun AbsenceRegistrationsTab(
                 AbsenceRegistrationRow(
                     reg = reg,
                     displaySubject = displaySubject,
-                    onClick = { onEdit(reg) },
+                    onClick = onEdit?.let { edit -> { edit(reg) } },
                 )
                 AppListDivider()
             }
@@ -598,7 +631,8 @@ internal fun AbsenceRegistrationsTab(
 internal fun AbsenceRegistrationRow(
     reg: AbsenceRegistration,
     displaySubject: (String) -> String,
-    onClick: () -> Unit,
+    /** Null = read-only (no edit icon). */
+    onClick: (() -> Unit)?,
 ) {
     val hold = reg.team.ifBlank { reg.activityTitle }
     val subjectName = displaySubject(hold)
@@ -630,13 +664,15 @@ internal fun AbsenceRegistrationRow(
                 oneDecimal = false,
             )
         },
-        trailing = {
-            Icon(
-                Icons.Default.Edit,
-                contentDescription = stringResource(R.string.absence_edit_title),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
+        trailing = if (onClick == null) null else {
+            {
+                Icon(
+                    Icons.Default.Edit,
+                    contentDescription = stringResource(R.string.absence_edit_title),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         },
     ) {
         AppListPrimary(subjectName.ifBlank { "—" }, emphasized = true)

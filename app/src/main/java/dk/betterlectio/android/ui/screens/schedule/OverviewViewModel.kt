@@ -156,7 +156,8 @@ class OverviewViewModel @Inject constructor(
             when (val res = forside.refreshIfStale(force = force)) {
                 is AppResult.Success -> {
                     applySnapshot(res.data)
-                    _state.update { it.copy(aktueltLoading = false, aktueltError = null) }
+                    // A saved page (Lectio unreachable) keeps its "couldn't update" note.
+                    _state.update { it.copy(aktueltLoading = false, aktueltError = res.stale?.toAppError()) }
                     recompute()
                 }
                 is AppResult.Failure -> _state.update {

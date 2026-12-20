@@ -74,7 +74,10 @@
     <string name="homework_swipe_undo">Fortryd</string>
     <string name="homework_overview_title">De næste 14 dage</string>
     <string name="homework_progress">%1$d af %2$d færdige</string>
-    <string name="homework_day_count">%1$d lektier</string>
+    <plurals name="homework_day_count">
+        <item quantity="one">%1$d lektie</item>
+        <item quantity="other">%1$d lektier</item>
+    </plurals>
     <string name="homework_detail_title">Lektie</string>
     <string name="grades_average_label">Gennemsnit %1$s</string>
     <string name="grades_averages_title">Gennemsnit</string>
@@ -906,4 +909,15 @@
     <string name="assignment_detail_loading_cd">Henter opgaven fra Lectio</string>
     <string name="assignment_detail_failed">Kunne ikke hente opgaven</string>
     <string name="assignment_detail_empty">Læreren har ikke lagt beskrivelse eller filer på opgaven.</string>
+
+    <!-- Saved copy shown when Lectio can't be reached (StaleBanner) -->
+    <string name="stale_saved_from">Gemt kopi fra %1$s</string>
+    <string name="stale_saved_unknown">Gemt kopi</string>
+    <string name="stale_today">i dag kl. %1$s</string>
+    <string name="stale_yesterday">i går kl. %1$s</string>
+    <string name="stale_on_date">%1$s kl. %2$s</string>
+    <string name="stale_offline">Du er offline</string>
+    <string name="stale_unavailable">Lectio svarer ikke</string>
+    <string name="stale_writes_disabled">Virker igen, når Lectio svarer</string>
+    <string name="homework_detail_failed">Kunne ikke hente hele lektien. Prøv igen.</string>
 </resources>

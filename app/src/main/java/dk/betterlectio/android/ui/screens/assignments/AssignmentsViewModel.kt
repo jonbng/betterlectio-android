@@ -8,6 +8,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dk.betterlectio.android.core.analytics.AppAnalytics
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
+import dk.betterlectio.android.core.result.Stale
 import dk.betterlectio.android.core.cache.CacheFreshness
 import dk.betterlectio.android.feature.assignments.AssignmentDetail
 import dk.betterlectio.android.feature.assignments.AssignmentFilter
@@ -37,6 +38,10 @@ data class AssignmentsUiState(
     val detailError: AppError? = null,
     /** The list failed to load. Never set by the detail sheet. */
     val error: AppError? = null,
+    /** The list is an older saved copy: Lectio could not be reached. */
+    val stale: Stale? = null,
+    /** The open assignment's page is an older saved copy. */
+    val detailStale: Stale? = null,
 )
 
 /**
@@ -46,30 +51,40 @@ data class AssignmentsUiState(
  * or [AssignmentsUiState.loading].
  */
 internal object AssignmentDetailStates {
-    fun opening(state: AssignmentsUiState, item: AssignmentItem): AssignmentsUiState = state.copy(
+    fun opening(state: AssignmentsUiState, item: AssignmentItem): AssignmentsUiState {
         // Reopening / retrying the same assignment keeps what is already on screen.
-        detail = state.detail?.takeIf { it.item.id == item.id } ?: AssignmentDetail(item),
-        detailLoading = true,
-        detailError = null,
-    )
+        val same = state.detail?.takeIf { it.item.id == item.id }
+        return state.copy(
+            detail = same ?: AssignmentDetail(item),
+            detailLoading = true,
+            detailError = null,
+            detailStale = if (same != null) state.detailStale else null,
+        )
+    }
 
     fun loaded(state: AssignmentsUiState, item: AssignmentItem, result: AppResult<AssignmentDetail>): AssignmentsUiState {
         val current = state.detail ?: return state // closed meanwhile
         if (current.item.id != item.id) return state // another assignment opened meanwhile
         return when (result) {
-            is AppResult.Success -> state.copy(detail = result.data, detailLoading = false, detailError = null)
+            is AppResult.Success -> state.copy(
+                detail = result.data,
+                detailLoading = false,
+                detailError = null,
+                detailStale = result.stale,
+            )
             is AppResult.Failure -> state.copy(
                 // Show what the list already knew (Lectio's own note), plus the error row.
                 detail = current.takeIf { it.description.isNotBlank() || it.files.isNotEmpty() }
                     ?: AssignmentDetail(item = item, description = item.note),
                 detailLoading = false,
                 detailError = result.error,
+                detailStale = null,
             )
         }
     }
 
     fun closed(state: AssignmentsUiState): AssignmentsUiState =
-        state.copy(detail = null, detailLoading = false, detailError = null)
+        state.copy(detail = null, detailLoading = false, detailError = null, detailStale = null)
 }
 
 @HiltViewModel
@@ -142,6 +157,7 @@ class AssignmentsViewModel @Inject constructor(
                             loading = false,
                             items = res.data,
                             filtered = res.data.filter { a -> a.matches(f) },
+                            stale = res.stale,
                         )
                     }
                 }

@@ -10,6 +10,7 @@ import dk.betterlectio.android.core.radar.RadarInputs
 import dk.betterlectio.android.core.radar.RadarLayout
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
+import dk.betterlectio.android.core.result.orStaleCopy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -82,7 +83,9 @@ class ForsideRepository @Inject constructor(
 
     /**
      * Fetch forside.aspx when the cached copy is older than 30 min (or [force]).
-     * A failure leaves the cached copy in place; callers keep showing [cached].
+     * When Lectio can't be reached (offline, timeout, 5xx) the saved page comes back marked
+     * stale; other failures (logged out, a refused broken page) stay failures and leave the
+     * cached copy in place.
      */
     suspend fun refreshIfStale(force: Boolean = false): AppResult<ForsideSnapshot> {
         val student = session.currentStudent ?: return AppResult.Failure(AppError.Unauthorized)
@@ -100,7 +103,8 @@ class ForsideRepository @Inject constructor(
                 }
             }
             when (val res = client.get("forside.aspx", priority = FetchPriority.Opportunistic)) {
-                is AppResult.Failure -> res
+                // Lectio unreachable: the saved page, marked stale. Logged out: the failure.
+                is AppResult.Failure -> res.orStaleCopy(cache.getWithMeta(key)?.updatedAtMs) { cached() }
                 is AppResult.Success -> withContext(Dispatchers.Default) {
                     val html = res.data.body
                     val previous = cached()

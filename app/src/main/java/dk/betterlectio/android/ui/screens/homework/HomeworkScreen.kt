@@ -57,6 +57,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import dk.betterlectio.android.ui.components.StaleBanner
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -107,6 +109,8 @@ fun HomeworkScreen(
             Box(Modifier.fillMaxHeight(0.92f)) {
                 HomeworkDetailPane(
                     item = item,
+                    detailFailed = state.detailFailed,
+                    onDetailFailedShown = viewModel::consumeDetailFailed,
                     displayTeam = viewModel::displayTeam,
                     onBack = { viewModel.select(null) },
                     onToggleDone = {
@@ -149,38 +153,48 @@ private fun HomeworkListPane(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            when {
-                state.loading && state.items.isEmpty() -> ListSkeleton()
-                state.error != null && state.items.isEmpty() ->
-                    ErrorBox(state.error, onRetry = { viewModel.refresh(true) })
-                state.items.isEmpty() -> EmptyBox(
-                    text = stringResource(R.string.empty_homework_all_clear),
-                    description = stringResource(R.string.empty_homework_all_clear_hint),
-                    icon = Icons.Default.CheckCircle,
-                )
-                else -> LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
-                ) {
-                    state.groups.forEach { group ->
-                        item(key = "header-${group.date ?: "none"}-${group.label}") {
-                            HomeworkDayHeader(
-                                title = relativeDaySectionLabel(group.date),
-                                count = group.items.size,
-                                allDone = group.items.all { it.done },
-                            )
-                        }
-                        items(group.items, key = { it.id }) { item ->
-                            SwipeableHomeworkRow(
-                                item = item,
-                                displayTeam = viewModel::displayTeam,
-                                onOpen = { onOpen(item) },
-                                onToggleDone = {
-                                    viewModel.toggleDone(item.id)
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                },
-                            )
+            Column(Modifier.fillMaxSize()) {
+                val stale = state.stale
+                if (stale != null) {
+                    StaleBanner(
+                        stale = stale,
+                        refreshing = state.loading,
+                        onRetry = { viewModel.refresh(true) },
+                    )
+                }
+                when {
+                    state.loading && state.items.isEmpty() -> ListSkeleton()
+                    state.error != null && state.items.isEmpty() ->
+                        ErrorBox(state.error, onRetry = { viewModel.refresh(true) })
+                    state.items.isEmpty() -> EmptyBox(
+                        text = stringResource(R.string.empty_homework_all_clear),
+                        description = stringResource(R.string.empty_homework_all_clear_hint),
+                        icon = Icons.Default.CheckCircle,
+                    )
+                    else -> LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+                    ) {
+                        state.groups.forEach { group ->
+                            item(key = "header-${group.date ?: "none"}-${group.label}") {
+                                HomeworkDayHeader(
+                                    title = relativeDaySectionLabel(group.date),
+                                    count = group.items.size,
+                                    allDone = group.items.all { it.done },
+                                )
+                            }
+                            items(group.items, key = { it.id }) { item ->
+                                SwipeableHomeworkRow(
+                                    item = item,
+                                    displayTeam = viewModel::displayTeam,
+                                    onOpen = { onOpen(item) },
+                                    onToggleDone = {
+                                        viewModel.toggleDone(item.id)
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -367,7 +381,7 @@ private fun HomeworkDayHeader(title: String, count: Int, allDone: Boolean) {
             },
         )
         Text(
-            stringResource(R.string.homework_day_count, count),
+            pluralStringResource(R.plurals.homework_day_count, count, count),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -446,12 +460,21 @@ private fun HomeworkCompletionToggle(
 @Composable
 private fun HomeworkDetailPane(
     item: HomeworkItem,
+    detailFailed: Boolean = false,
+    onDetailFailedShown: () -> Unit = {},
     displayTeam: (String) -> String = { it },
     onBack: () -> Unit,
     onToggleDone: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val detailFailedText = stringResource(R.string.homework_detail_failed)
+    LaunchedEffect(detailFailed) {
+        if (detailFailed) {
+            onDetailFailedShown()
+            snackbarHostState.showSnackbar(detailFailedText)
+        }
+    }
     val linkedTasks = item.linkedTasks
     val subjectName = displayTeam(item.team.ifBlank { item.activityTitle })
     Scaffold(

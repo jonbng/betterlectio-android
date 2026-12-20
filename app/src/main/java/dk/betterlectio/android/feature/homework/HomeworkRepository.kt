@@ -12,6 +12,7 @@ import dk.betterlectio.android.core.lectio.LectioClient
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
+import dk.betterlectio.android.core.result.orStaleCopy
 import dk.betterlectio.android.core.radar.ParserRadar
 import dk.betterlectio.android.core.radar.RadarInputs
 import dk.betterlectio.android.core.radar.RadarLayout
@@ -83,18 +84,14 @@ class HomeworkRepository @Inject constructor(
             }
         }
         return when (val res = client.get("material_lektieoversigt.aspx")) {
+            // Lectio unreachable: the saved list, marked stale. Logged out: the failure.
             is AppResult.Failure -> {
-                cache.get(key)?.let {
-                    return AppResult.Success(
-                        HomeworkParser.parse(it).map { h -> h.copy(done = isDone(student.studentId, h.id)) },
-                    )
+                val saved = cache.getWithMeta(key)
+                // The entity store keeps no timestamp: 0 = saved at an unknown time.
+                val html = saved?.value ?: offline.get(key)
+                res.orStaleCopy(if (html == null) null else saved?.updatedAtMs ?: 0L) {
+                    HomeworkParser.parse(html!!).map { h -> h.copy(done = isDone(student.studentId, h.id)) }
                 }
-                offline.get(key)?.let {
-                    return AppResult.Success(
-                        HomeworkParser.parse(it).map { h -> h.copy(done = isDone(student.studentId, h.id)) },
-                    )
-                }
-                res
             }
             is AppResult.Success -> {
                 ParserRadar.parse(RadarLayout.LEKTIER, res.data.body, student, RadarInputs::lektier) {
@@ -141,9 +138,11 @@ class HomeworkRepository @Inject constructor(
             return AppResult.Success(HomeworkDetailLoader.mergeDetail(item, cached.value))
         }
         return when (val res = client.get(requestTarget)) {
-            is AppResult.Failure -> AppResult.Success(
-                cached?.let { HomeworkDetailLoader.mergeDetail(item, it.value) } ?: item,
-            )
+            // The saved page (stale) when Lectio is unreachable; otherwise the failure, so the
+            // sheet can say the full text is missing instead of passing off the summary row.
+            is AppResult.Failure -> res.orStaleCopy(cached?.updatedAtMs) {
+                HomeworkDetailLoader.mergeDetail(item, cached!!.value)
+            }
             is AppResult.Success -> {
                 cache.put(cacheKey, res.data.body)
                 offline.put(cacheKey, res.data.body)

@@ -11,10 +11,15 @@ import javax.inject.Singleton
  * File-backed string cache for Lectio HTML/JSON payloads (offline-readable).
  */
 @Singleton
-class SimpleCache @Inject constructor(
-    @ApplicationContext context: Context,
+class SimpleCache internal constructor(
+    private val dir: File,
 ) {
-    private val dir = File(context.filesDir, "lectio_cache").also { it.mkdirs() }
+    @Inject
+    constructor(@ApplicationContext context: Context) : this(File(context.filesDir, "lectio_cache"))
+
+    init {
+        dir.mkdirs()
+    }
 
     fun put(key: String, value: String) {
         safeFile(key).writeText(value)

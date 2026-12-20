@@ -20,6 +20,8 @@ import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.model.Student
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
+import dk.betterlectio.android.core.result.Stale
+import dk.betterlectio.android.feature.forside.NeedsYouRanking
 import dk.betterlectio.android.feature.absence.AbsenceCauseForm
 import dk.betterlectio.android.feature.absence.AbsenceRegistration
 import dk.betterlectio.android.feature.absence.AbsenceOverview
@@ -95,6 +97,9 @@ data class AbsenceCauseEditor(
     val saving: Boolean = false,
 )
 
+/** Fravær should switch to [tab] once; [token] makes each request distinct. */
+data class AbsenceTabRequest(val tab: Int, val token: Long)
+
 /** Why a cause save needs the student's attention (shown as a dialog). */
 sealed interface AbsenceSaveProblem {
     /** Lectio said no, or the request failed before it was sent. */
@@ -151,6 +156,10 @@ data class MoreUiState(
      */
     val error: AppError? = null,
     val absenceEditor: AbsenceCauseEditor? = null,
+    /** Fravær is an older saved copy: Lectio could not be reached (editing is off). */
+    val absenceStale: Stale? = null,
+    /** Open Fravær on this tab once (from 'Brug for dig'); taken by the screen. */
+    val absenceTabRequest: AbsenceTabRequest? = null,
     val absenceSaveProblem: AbsenceSaveProblem? = null,
     /** Subject currently open in the edit sheet (canonical code). */
     val editingSubjectCode: String? = null,
@@ -322,7 +331,12 @@ class MoreViewModel @Inject constructor(
     /** A one-shot request from another tab (taken once by the Mere host, see [MoreRequests]). */
     fun open(request: MoreRequest) {
         when (request) {
-            is MoreRequest.OpenAbsence -> navigate(MoreDestination.ABSENCE)
+            is MoreRequest.OpenAbsence -> {
+                navigate(MoreDestination.ABSENCE)
+                // 'Mangler årsag' is about registrations: open Registreringer.
+                val tab = initialAbsenceTab(NeedsYouRanking.Target.Absence)
+                _state.update { it.copy(absenceTabRequest = AbsenceTabRequest(tab, request.id)) }
+            }
         }
     }
 
@@ -476,7 +490,7 @@ class MoreViewModel @Inject constructor(
         when (val res = absenceRepo.loadOverview(true)) {
             is AppResult.Success -> {
                 AppAnalytics.captureLoad("absence", "success", analyticsStartedAt)
-                _state.update { it.copy(loading = false, absence = res.data) }
+                _state.update { it.copy(loading = false, absence = res.data, absenceStale = res.stale) }
             }
             is AppResult.Failure -> {
                 AppAnalytics.captureLoad(
@@ -490,8 +504,15 @@ class MoreViewModel @Inject constructor(
         }
     }
 
+    /** Fravær switched to the requested tab. */
+    fun consumeAbsenceTabRequest(request: AbsenceTabRequest) {
+        _state.update { if (it.absenceTabRequest == request) it.copy(absenceTabRequest = null) else it }
+    }
+
     /** Open the edit sheet and read the school's own cause options from Lectio. */
     fun openAbsenceEditor(registration: AbsenceRegistration) {
+        // A saved copy can't be edited: the sheet would need Lectio anyway.
+        if (_state.value.absenceStale != null) return
         _state.update { it.copy(absenceEditor = AbsenceCauseEditor(registration)) }
         loadAbsenceCauseForm(registration)
     }

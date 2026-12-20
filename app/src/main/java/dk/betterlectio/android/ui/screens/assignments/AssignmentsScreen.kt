@@ -81,6 +81,9 @@ import dk.betterlectio.android.ui.components.DetailMetaLine
 import dk.betterlectio.android.ui.components.DetailSection
 import dk.betterlectio.android.ui.components.EmptyBox
 import dk.betterlectio.android.ui.components.ErrorBox
+import dk.betterlectio.android.ui.components.StaleBanner
+import dk.betterlectio.android.ui.components.StaleWritesHint
+import dk.betterlectio.android.core.result.Stale
 import dk.betterlectio.android.ui.components.ListSkeleton
 import dk.betterlectio.android.ui.components.StatusChip
 import dk.betterlectio.android.ui.components.isDueUrgent
@@ -117,6 +120,7 @@ fun AssignmentsScreen(
                     loading = state.detailLoading,
                     error = state.detailError,
                     lectioUrl = remember(detail.item.id) { viewModel.lectioUrl(detail.item) },
+                    stale = state.detailStale ?: state.stale,
                     onRetry = viewModel::retryDetail,
                     onBack = viewModel::closeDetail,
                 )
@@ -196,6 +200,13 @@ private fun AssignmentsListPane(
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                     thickness = 0.5.dp,
                 )
+                state.stale?.let { stale ->
+                    StaleBanner(
+                        stale = stale,
+                        refreshing = state.loading,
+                        onRetry = { viewModel.refresh(true) },
+                    )
+                }
                 when {
                     state.loading && state.items.isEmpty() -> ListSkeleton()
                     state.error != null && state.items.isEmpty() ->
@@ -353,6 +364,8 @@ private fun AssignmentDetailPane(
     /** The full page could not be loaded (the overview row is still shown). */
     error: AppError?,
     lectioUrl: String?,
+    /** The list or this page is a saved copy: handing in is off until Lectio answers. */
+    stale: Stale?,
     onRetry: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -390,6 +403,7 @@ private fun AssignmentDetailPane(
                         }
                     },
                 )
+                stale?.let { StaleBanner(stale = it, refreshing = loading, onRetry = onRetry) }
                 // Same height either way, so the sheet doesn't jump when the page arrives.
                 Box(Modifier.fillMaxWidth().height(4.dp)) {
                     if (loading) {
@@ -538,6 +552,8 @@ private fun AssignmentDetailPane(
                 } else {
                     Button(
                         onClick = { openLectio() },
+                        // Handing in needs Lectio: off while it can't be reached.
+                        enabled = stale == null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 12.dp),
@@ -551,12 +567,16 @@ private fun AssignmentDetailPane(
                         Text(stringResource(R.string.assignment_submit_in_lectio))
                     }
                 }
-                Text(
-                    stringResource(R.string.assignment_lectio_browser_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp),
-                )
+                if (stale != null && !submitted) {
+                    StaleWritesHint(Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp))
+                } else {
+                    Text(
+                        stringResource(R.string.assignment_lectio_browser_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp),
+                    )
+                }
             }
             if (error != null) {
                 DetailLoadError(error = error, onRetry = onRetry)
