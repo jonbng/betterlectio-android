@@ -404,8 +404,6 @@
     <string name="settings_notif_messages">Nye beskeder</string>
     <string name="settings_notif_assignments">Opgaver</string>
     <string name="settings_notif_history">Notifikationshistorik</string>
-    <string name="settings_notif_history_empty">Ingen hændelser endnu.</string>
-    <string name="settings_notif_history_clear">Ryd historik</string>
     <string name="settings_privacy">Privatlivspolitik</string>
     <string name="settings_browser_extension">Browser-udvidelse</string>
     <string name="settings_clear_cache">Ryd cache</string>
@@ -526,13 +524,8 @@
     <string name="notif_module_status">Modul %1$s</string>
     <string name="notif_module_changed_fallback">ændret</string>
     <string name="notif_event_line">%1$s · %2$s · %3$s</string>
-    <string name="notif_new_messages_title">Nye beskeder</string>
-    <string name="notif_new_messages_body">Du har %1$d ny(e) ulæst(e) besked(er)</string>
-    <string name="notif_history_new_messages">Nye beskeder: %1$d</string>
     <string name="notif_assignment_title">Opgave: %1$s</string>
     <string name="notif_assignment_body">%1$s · %2$s</string>
-    <string name="notif_history_assignment">Opgave %1$s: %2$s</string>
-    <string name="notif_history_module">%1$s: %2$s</string>
 
     <string name="live_channel_name">Igangværende lektion</string>
     <string name="live_lesson_in_progress">Lektion i gang</string>
@@ -687,9 +680,7 @@
     <string name="notif_deadline_due_within_hour">Frist om under en time</string>
     <string name="notif_deadline_body">%1$s · frist %2$s</string>
     <string name="notif_deadline_summary_title">%1$d frister inden for et døgn</string>
-    <string name="notif_history_deadline">Påmindelse: %1$s</string>
     <string name="notif_homework_title">Lektier til i morgen (%1$d)</string>
-    <string name="notif_history_homework">Lektier til i morgen: %1$d</string>
     <string name="assignment_deadline_exact">Frist: %1$s</string>
     <string name="assignment_entry_teacher">Lærer</string>
     <!-- Spørgeskemaer -->
@@ -938,4 +929,54 @@
     <string name="grades_whatif_remove">Fjern karakteren</string>
     <string name="grades_whatif_real_grade">Fik %1$s</string>
     <string name="grades_whatif_close">Luk</string>
+    <!-- Notification centre, grade and absence notifications -->
+    <string name="notif_message_from">Ny besked fra %1$s</string>
+    <string name="notif_messages_latest">Seneste fra %1$s: %2$s</string>
+    <string name="notif_grade_title">Ny karakter i %1$s</string>
+    <string name="notif_grade_changed_title">Ændret karakter i %1$s</string>
+    <string name="notif_grade_body">Tryk for at se den</string>
+    <string name="notif_absence_title">Nyt fravær: %1$s</string>
+    <string name="notif_absence_body_missing_cause">Husk at angive en årsag</string>
+    <string name="notif_absence_body">Tryk for at se det</string>
+    <string name="notif_summary_more">+%1$d mere</string>
+    <string name="settings_notif_grades">Nye karakterer</string>
+    <string name="settings_notif_grades_hint">Tjekkes højst hver 6. time. Karakteren vises aldrig på låseskærmen</string>
+    <string name="settings_notif_absence">Nyt fravær</string>
+    <string name="settings_notif_absence_hint">Tjekkes højst hver 6. time</string>
+    <string name="notif_centre_title">Notifikationer</string>
+    <string name="notif_centre_today">I dag</string>
+    <string name="notif_centre_yesterday">I går</string>
+    <string name="notif_centre_earlier">Tidligere</string>
+    <string name="notif_centre_mark_all_read">Markér alle som læst</string>
+    <string name="notif_centre_clear">Ryd</string>
+    <string name="notif_centre_clear_confirm_title">Ryd notifikationer?</string>
+    <string name="notif_centre_clear_confirm_body">Listen bliver tømt. Det kan ikke fortrydes.</string>
+    <string name="notif_centre_checked">Tjekket for %1$s siden</string>
+    <string name="notif_centre_checked_now">Tjekket lige nu</string>
+    <string name="notif_centre_not_checked">Ikke tjekket endnu</string>
+    <string name="notif_centre_paused">Sat på pause – Lectio er logget ud</string>
+    <string name="notif_centre_empty_title">Ingen notifikationer endnu</string>
+    <string name="notif_centre_empty_body">Her kommer skemaændringer, beskeder, frister og karakterer.</string>
+    <string name="notif_centre_ago_minutes">%1$d min.</string>
+    <string name="notif_centre_ago_hours">%1$d t.</string>
+    <plurals name="notif_new_messages_body">
+        <item quantity="one">%1$d ny besked</item>
+        <item quantity="other">%1$d nye beskeder</item>
+    </plurals>
+    <plurals name="notif_grade_summary_title">
+        <item quantity="one">%1$d ny karakter</item>
+        <item quantity="other">%1$d nye karakterer</item>
+    </plurals>
+    <plurals name="notif_absence_summary_title">
+        <item quantity="one">%1$d ny fraværsregistrering</item>
+        <item quantity="other">%1$d nye fraværsregistreringer</item>
+    </plurals>
+    <plurals name="notif_centre_ago_days">
+        <item quantity="one">%1$d dag</item>
+        <item quantity="other">%1$d dage</item>
+    </plurals>
+    <plurals name="notif_centre_unread">
+        <item quantity="one">%1$d ulæst</item>
+        <item quantity="other">%1$d ulæste</item>
+    </plurals>
 </resources>

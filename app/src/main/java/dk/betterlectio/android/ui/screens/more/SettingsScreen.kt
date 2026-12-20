@@ -52,7 +52,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -74,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -91,7 +91,8 @@ import dk.betterlectio.android.ui.components.AppListDivider
 import dk.betterlectio.android.ui.components.AppListPrimary
 import dk.betterlectio.android.ui.components.AppListRow
 import dk.betterlectio.android.ui.components.AppListSecondary
-import dk.betterlectio.android.ui.components.EmptyBox
+import dk.betterlectio.android.ui.screens.notifications.NotificationCentreScreen
+import dk.betterlectio.android.ui.screens.notifications.NotificationCentreViewModel
 import dk.betterlectio.android.ui.components.SectionHeader
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -259,6 +260,10 @@ internal fun SettingsContent(
     val notifLiveLesson by viewModel.notifLiveLesson.collectAsStateWithLifecycle()
     val disableSignature by viewModel.disableSignature.collectAsStateWithLifecycle()
     val notificationHistory by viewModel.notificationHistory.collectAsStateWithLifecycle()
+    val notificationCentre: NotificationCentreViewModel = hiltViewModel()
+    val notifGrades by notificationCentre.notifGrades.collectAsStateWithLifecycle()
+    val notifAbsence by notificationCentre.notifAbsence.collectAsStateWithLifecycle()
+    val unreadNotifications by notificationCentre.unreadCount.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var confirmClearCache by remember { mutableStateOf(false) }
     val notificationAccess = rememberNotificationAccessActions(viewModel)
@@ -407,6 +412,24 @@ internal fun SettingsContent(
                     onOpenPhoneSettings = { notificationAccess.openSettings(NotificationAccess.CHANNEL_UPDATES) },
                 )
                 NotificationSwitchRow(
+                    title = stringResource(R.string.settings_notif_grades),
+                    hint = stringResource(R.string.settings_notif_grades_hint),
+                    checked = notifGrades,
+                    onCheckedChange = notificationCentre::setNotifGrades,
+                    blockedOnPhone = notifGrades &&
+                        notifAccess.channelBlocked(NotificationAccess.CHANNEL_UPDATES),
+                    onOpenPhoneSettings = { notificationAccess.openSettings(NotificationAccess.CHANNEL_UPDATES) },
+                )
+                NotificationSwitchRow(
+                    title = stringResource(R.string.settings_notif_absence),
+                    hint = stringResource(R.string.settings_notif_absence_hint),
+                    checked = notifAbsence,
+                    onCheckedChange = notificationCentre::setNotifAbsence,
+                    blockedOnPhone = notifAbsence &&
+                        notifAccess.channelBlocked(NotificationAccess.CHANNEL_UPDATES),
+                    onOpenPhoneSettings = { notificationAccess.openSettings(NotificationAccess.CHANNEL_UPDATES) },
+                )
+                NotificationSwitchRow(
                     title = stringResource(R.string.settings_notif_deadline_reminders),
                     hint = stringResource(R.string.settings_notif_deadline_reminders_hint),
                     checked = notifDeadlineReminders,
@@ -466,7 +489,9 @@ internal fun SettingsContent(
                 AppListPrimary(stringResource(R.string.settings_notif_history), emphasized = true)
                 AppListSecondary(
                     if (notificationHistory.isEmpty()) {
-                        stringResource(R.string.settings_notif_history_empty)
+                        stringResource(R.string.notif_centre_empty_title)
+                    } else if (unreadNotifications > 0) {
+                        pluralStringResource(R.plurals.notif_centre_unread, unreadNotifications, unreadNotifications)
                     } else {
                         pluralStringResource(
                             R.plurals.settings_notif_history_count,
@@ -814,41 +839,12 @@ internal fun SubjectColorsContent(
     }
 }
 
-/** Settings → Notifikationshistorik. */
+/** Settings → Notifikationer (and the Mere menu row): the notification centre. */
 @Composable
 internal fun NotificationHistoryContent(
-    viewModel: MoreViewModel,
+    @Suppress("UNUSED_PARAMETER") viewModel: MoreViewModel,
     listState: LazyListState,
     padding: PaddingValues,
 ) {
-    val notificationHistory by viewModel.notificationHistory.collectAsStateWithLifecycle()
-    if (notificationHistory.isEmpty()) {
-        EmptyBox(
-            text = stringResource(R.string.settings_notif_history_empty),
-            icon = Icons.Outlined.NotificationsNone,
-            modifier = Modifier.padding(padding),
-        )
-        return
-    }
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(padding),
-    ) {
-        items(notificationHistory) { entry ->
-            val text = entry.substringAfter('|', entry)
-            AppListRow { AppListSecondary(text, maxLines = 3) }
-            AppListDivider()
-        }
-        item {
-            TextButton(
-                onClick = viewModel::clearNotificationHistory,
-                modifier = Modifier.padding(horizontal = 8.dp),
-            ) {
-                Text(stringResource(R.string.settings_notif_history_clear))
-            }
-        }
-        item { Spacer(Modifier.height(24.dp)) }
-    }
+    NotificationCentreScreen(listState = listState, padding = padding)
 }

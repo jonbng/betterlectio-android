@@ -45,6 +45,10 @@ import dk.betterlectio.android.feature.notifications.NotificationPermissionPromp
 import dk.betterlectio.android.feature.live.LiveLessonScheduler
 import dk.betterlectio.android.feature.notifications.NotificationDeepLink
 import dk.betterlectio.android.feature.notifications.NotificationDiffWorker
+import dk.betterlectio.android.feature.notifications.NotificationEntry
+import dk.betterlectio.android.feature.notifications.NotificationKind
+import dk.betterlectio.android.feature.notifications.NotificationTarget
+import dk.betterlectio.android.feature.notifications.PendingNotificationTarget
 import dk.betterlectio.android.feature.referral.ReferralCoordinator
 import dk.betterlectio.android.feature.review.ReviewPromptCoordinator
 import dk.betterlectio.android.feature.schedule.PendingScheduleDate
@@ -105,6 +109,9 @@ class MainActivity : AppCompatActivity() {
     @Inject
     lateinit var pendingScheduleDate: PendingScheduleDate
 
+    @Inject
+    lateinit var pendingNotificationTarget: PendingNotificationTarget
+
     /** Resume dialog after a mid-use expiry, day-26 heads-up; activity-scoped. */
     private val sessionUx: SessionUxViewModel by viewModels()
 
@@ -124,9 +131,12 @@ class MainActivity : AppCompatActivity() {
         splashScreen.setKeepOnScreenCondition { keepSplash }
 
         super.onCreate(savedInstanceState)
-        notificationDestination.value = intent.notificationDestination()
         // A recreated activity keeps its launch intent; only a fresh launch is a tap.
-        if (savedInstanceState == null) offerScheduleDate(intent)
+        if (savedInstanceState == null) {
+            handleNotificationTap(intent)
+        } else if (intent.notificationTarget() == null) {
+            notificationDestination.value = intent.notificationDestination()
+        }
         settingsStore.applyStoredLanguage()
         sessionController.restore()
         when (val state = sessionController.authState.value) {
@@ -144,10 +154,12 @@ class MainActivity : AppCompatActivity() {
             }
             AuthState.Loading -> Unit
         }
+        if (sessionController.authState.value is AuthState.Authenticated) markTappedEntryRead()
         if (!BuildConfig.ADMIN_BUILD) NotificationDiffWorker.enqueue(applicationContext)
         // Created after restore(): a cold start without a session is not a mid-use expiry.
         applyDebugSessionExtras(sessionUx, intent)
         applyDebugPromptExtras(launchPrompts, intent)
+        applyDebugNotificationExtras(intent)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) { sessionUx.watchLifetimePrompt() }
         }
@@ -262,9 +274,9 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        notificationDestination.value = intent.notificationDestination()
-        offerScheduleDate(intent)
+        handleNotificationTap(intent)
         applyDebugSessionExtras(sessionUx, intent)
+        applyDebugNotificationExtras(intent)
         applyDebugPromptExtras(launchPrompts, intent)
     }
 
@@ -280,6 +292,121 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         permissionRequestedAt = SystemClock.elapsedRealtime()
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    /**
+     * A notification tap. Current notifications carry [NotificationDiffWorker.EXTRA_TARGET]
+     * (routed by the app shell) and the centre row to mark read; ones posted by an older build
+     * still carry only the tab and a schedule date.
+     */
+    private fun handleNotificationTap(intent: Intent) {
+        // Marked read once the session is restored (see onCreate), never before it.
+        pendingReadEntryId = intent.getStringExtra(NotificationDiffWorker.EXTRA_ENTRY_ID)?.takeIf { it.isNotBlank() }
+        if (sessionController.authState.value is AuthState.Authenticated) markTappedEntryRead()
+        val target = intent.notificationTarget()
+        if (target != null) {
+            notificationDestination.value = null
+            pendingNotificationTarget.offer(target)
+        } else {
+            notificationDestination.value = intent.notificationDestination()
+            offerScheduleDate(intent)
+        }
+    }
+
+    private var pendingReadEntryId: String? = null
+
+    private fun markTappedEntryRead() {
+        val id = pendingReadEntryId ?: return
+        pendingReadEntryId = null
+        settingsStore.markNotificationRead(id)
+    }
+
+    private fun Intent.notificationTarget(): NotificationTarget? =
+        NotificationTarget.decode(getStringExtra(NotificationDiffWorker.EXTRA_TARGET))
+            ?.takeIf { it != NotificationTarget.None }
+
+    /**
+     * Debug builds: fill the notification centre with sample rows for the signed-in student
+     * (`--ez debug_seed_notifications true`), for screenshots without any Lectio fetch, and
+     * optionally post one sample deadline notification (`--es debug_post_notification <exerciseId>`).
+     */
+    private fun applyDebugNotificationExtras(intent: Intent?) {
+        if (!BuildConfig.DEBUG || intent == null) return
+        val seed = intent.getBooleanExtra(EXTRA_DEBUG_SEED_NOTIFICATIONS, false)
+        val postFor = intent.getStringExtra(EXTRA_DEBUG_POST_NOTIFICATION)
+        if (!seed && postFor == null) return
+        intent.removeExtra(EXTRA_DEBUG_SEED_NOTIFICATIONS)
+        intent.removeExtra(EXTRA_DEBUG_POST_NOTIFICATION)
+        val studentId = sessionController.currentStudent?.studentId ?: return
+        if (seed) debugSampleNotifications(studentId).forEach(settingsStore::appendNotification)
+        if (postFor != null) debugPostDeadlineNotification(studentId, postFor)
+    }
+
+    private fun debugSampleNotifications(studentId: String): List<NotificationEntry> {
+        val now = System.currentTimeMillis()
+        val min = 60_000L
+        val day = 24 * 60 * min
+        val today = java.time.LocalDate.now()
+        fun entry(
+            kind: NotificationKind,
+            title: String,
+            body: String,
+            target: NotificationTarget,
+            ago: Long,
+            read: Boolean,
+        ) = NotificationEntry.create(studentId, kind, title, body, target, now - ago).copy(read = read)
+        // Oldest first: appendNotification puts each new row on top.
+        return listOf(
+            entry(NotificationKind.HOMEWORK, "Nye lektier til mandag: Dansk, Fysik", "Dansk: Læs kapitel 4", NotificationTarget.Homework(date = today), 3 * day, true),
+            entry(NotificationKind.ASSIGNMENT, "Opgave: Rapport om fotosyntese", "Biologi · Afleveret", NotificationTarget.Assignment(), 2 * day + 90 * min, true),
+            entry(NotificationKind.REINSTATED, "Engelsk i morgen kl. 10:15 er tilbage på skemaet", "Den er ikke aflyst alligevel", NotificationTarget.Lesson(today.plusDays(1)), day + 4 * 60 * min, true),
+            entry(NotificationKind.ABSENCE, "Nyt fravær: Dansk tir. 15/12", "Husk at angive en årsag", NotificationTarget.Absence(), day + 2 * 60 * min, false),
+            entry(NotificationKind.CANCELLED, "Modul aflyst", "Fysik · i morgen · 08:15–09:45", NotificationTarget.Lesson(today.plusDays(1)), 5 * 60 * min, true),
+            entry(NotificationKind.GRADE, "Ny karakter i Matematik", "Tryk for at se den", NotificationTarget.Grades, 3 * 60 * min, false),
+            entry(NotificationKind.MESSAGE, "Ny besked fra Jens Jensen", "Ekskursion på fredag", NotificationTarget.Messages, 40 * min, false),
+            entry(NotificationKind.DEADLINE, "Frist om 2 timer", "Rapport om fotosyntese · Biologi", NotificationTarget.Assignment(), 12 * min, false),
+        )
+    }
+
+    private fun debugPostDeadlineNotification(studentId: String, exerciseId: String) {
+        val target = NotificationTarget.Assignment(exerciseId.ifBlank { null })
+        val entry = NotificationEntry.create(
+            studentId,
+            NotificationKind.DEADLINE,
+            "Frist om 2 timer",
+            "Opgaven afleveres i dag kl. 23:59",
+            target,
+        )
+        settingsStore.appendNotification(entry)
+        val channel = "betterlectio_debug"
+        val nm = getSystemService(android.app.NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                android.app.NotificationChannel(channel, "Debug", android.app.NotificationManager.IMPORTANCE_DEFAULT),
+            )
+        }
+        val tap = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(NotificationDiffWorker.EXTRA_TARGET, NotificationTarget.encode(target))
+            putExtra(NotificationDiffWorker.EXTRA_ENTRY_ID, entry.id)
+        }
+        nm.notify(
+            DEBUG_NOTIFICATION_ID,
+            androidx.core.app.NotificationCompat.Builder(this, channel)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(entry.title)
+                .setContentText(entry.body)
+                .setAutoCancel(true)
+                .setContentIntent(
+                    android.app.PendingIntent.getActivity(
+                        this,
+                        DEBUG_NOTIFICATION_ID,
+                        tap,
+                        android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+                    ),
+                )
+                .build(),
+        )
     }
 
     private fun offerScheduleDate(intent: Intent) {
@@ -302,6 +429,14 @@ class MainActivity : AppCompatActivity() {
 
         /** Debug builds: show the notification card now (`--ez debug_notification_card true`). */
         const val EXTRA_DEBUG_NOTIFICATION_CARD = "debug_notification_card"
+
+        /** Debug builds: sample rows in the notification centre (`--ez debug_seed_notifications true`). */
+        const val EXTRA_DEBUG_SEED_NOTIFICATIONS = "debug_seed_notifications"
+
+        /** Debug builds: post a sample deadline notification for an assignment (`--es debug_post_notification <id>`). */
+        const val EXTRA_DEBUG_POST_NOTIFICATION = "debug_post_notification"
+
+        const val DEBUG_NOTIFICATION_ID = 0x0B1D
 
         /** Height of the app's bottom navigation bar (Material 3 `NavigationBar`). */
         val BOTTOM_BAR_HEIGHT = 80.dp

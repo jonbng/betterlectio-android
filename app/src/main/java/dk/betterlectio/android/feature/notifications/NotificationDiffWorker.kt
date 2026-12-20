@@ -26,10 +26,18 @@ import dk.betterlectio.android.BuildConfig
 import dk.betterlectio.android.MainActivity
 import dk.betterlectio.android.R
 import dk.betterlectio.android.core.cache.SimpleCache
+import dk.betterlectio.android.core.lectio.session.AppForegroundState
+import dk.betterlectio.android.core.lectio.session.BackgroundSessionPolicy
+import dk.betterlectio.android.core.lectio.session.SessionActivityStore
 import dk.betterlectio.android.core.lectio.session.SessionController
+import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
+import dk.betterlectio.android.feature.absence.AbsenceRegistration
+import dk.betterlectio.android.feature.absence.AbsenceRepository
 import dk.betterlectio.android.feature.assignments.AssignmentItem
 import dk.betterlectio.android.feature.assignments.AssignmentRepository
+import dk.betterlectio.android.feature.grades.GradeRepository
+import dk.betterlectio.android.feature.grades.GradesReport
 import dk.betterlectio.android.feature.homework.HomeworkItem
 import dk.betterlectio.android.feature.homework.HomeworkRepository
 import dk.betterlectio.android.feature.live.LiveLessonNotifier
@@ -37,6 +45,7 @@ import dk.betterlectio.android.feature.live.LiveLessonScheduler
 import dk.betterlectio.android.feature.messages.MessageFolder
 import dk.betterlectio.android.feature.messages.MessageRepository
 import dk.betterlectio.android.feature.schedule.ScheduleRepository
+import dk.betterlectio.android.feature.schedule.EventStatus
 import dk.betterlectio.android.feature.schedule.ScheduleWeek
 import dk.betterlectio.android.feature.schedule.statusLabel
 import dk.betterlectio.android.feature.schedule.timeLabel
@@ -64,6 +73,10 @@ class NotificationDiffWorker(
         fun liveLessonNotifier(): LiveLessonNotifier
         fun liveLessonScheduler(): LiveLessonScheduler
         fun simpleCache(): SimpleCache
+        fun gradeRepository(): GradeRepository
+        fun absenceRepository(): AbsenceRepository
+        fun sessionActivityStore(): SessionActivityStore
+        fun appForegroundState(): AppForegroundState
     }
 
     override suspend fun doWork(): Result {
@@ -93,9 +106,17 @@ class NotificationDiffWorker(
             ?.takeIf { it.updatedAtMs >= runStartedAtMs - FRESH_TOLERANCE_MS }
             ?.value
 
-        val ctx = applicationContext
         val thisWeek = ScheduleNotices.Week.of(LocalDate.now())
         val scheduleResult = deps.scheduleRepository().loadWeek(thisWeek.year, thisWeek.week, forceRefresh = true)
+        if (scheduleResult is AppResult.Failure &&
+            (scheduleResult.error is AppError.SessionExpired || scheduleResult.error is AppError.Unauthorized)
+        ) {
+            settings.recordNotificationPause(student.studentId)
+        } else if (scheduleResult is AppResult.Success &&
+            freshHtml("schedule_${student.studentId}_${thisWeek.year}_${thisWeek.week}") != null
+        ) {
+            settings.recordNotificationCheck(student.studentId)
+        }
         if (scheduleResult is AppResult.Success) {
             val todayEvents = scheduleResult.data.days
                 .find { it.date == LocalDate.now() }
@@ -126,7 +147,7 @@ class NotificationDiffWorker(
             if (canPostNotifications) {
                 notices.sortedWith(ScheduleNotices.order)
                     .take(MAX_EVENT_NOTIFICATIONS)
-                    .forEach { postScheduleNotice(it, nm, settings) }
+                    .forEach { postScheduleNotice(it, nm, settings, student.studentId) }
             }
         }
 
@@ -153,23 +174,9 @@ class NotificationDiffWorker(
                         MessageFolder.NEWEST,
                         forceRefresh = true,
                     )
-                    val notificationKey = "messages:new"
-                    nm.notify(
-                        NotificationSnapshotDiff.notificationId(notificationKey),
-                        NotificationCompat.Builder(ctx, CHANNEL_ID)
-                            .setSmallIcon(R.drawable.ic_notification)
-                            .setColor(ContextCompat.getColor(ctx, R.color.brand_blue))
-                            .setContentTitle(ctx.getString(R.string.notif_new_messages_title))
-                            .setContentText(
-                                ctx.getString(R.string.notif_new_messages_body, added.size),
-                            )
-                            .setContentIntent(openAppIntent(notificationKey, DESTINATION_MESSAGES))
-                            .setAutoCancel(true)
-                            .build(),
-                    )
-                    settings.appendNotificationHistory(
-                        ctx.getString(R.string.notif_history_new_messages, added.size),
-                    )
+                    MessageNotices.copy(added, folder.data)?.let {
+                        postMessageNotice(it, nm, settings, student.studentId)
+                    }
                 }
                 snapshots.write(
                     SnapshotCategory.MESSAGES,
@@ -201,7 +208,7 @@ class NotificationDiffWorker(
                         if (canPostNotifications) {
                             AssignmentNotices.notices(transitions, a.data, LocalDateTime.now())
                                 .take(MAX_ASSIGNMENT_NOTIFICATIONS)
-                                .forEach { postAssignmentNotice(it, nm, settings) }
+                                .forEach { postAssignmentNotice(it, nm, settings, student.studentId) }
                         }
                         snapshots.write(
                             SnapshotCategory.ASSIGNMENTS,
@@ -221,7 +228,354 @@ class NotificationDiffWorker(
             snapshots.clear(SnapshotCategory.HOMEWORK)
         }
 
+        if (!settings.notifGrades.value) {
+            snapshots.clear(SnapshotCategory.GRADES)
+            prefs.edit { remove(slowReadKey(SnapshotCategory.GRADES, student.studentId)) }
+        } else {
+            runGrades(deps, student.studentId, snapshots, ::freshHtml, prefs, nm, canPostNotifications)
+        }
+        if (!settings.notifAbsence.value) {
+            snapshots.clear(SnapshotCategory.ABSENCE)
+            prefs.edit { remove(slowReadKey(SnapshotCategory.ABSENCE, student.studentId)) }
+        } else {
+            runAbsence(deps, student.studentId, snapshots, prefs, nm, canPostNotifications)
+        }
+
         return Result.success()
+    }
+
+    /**
+     * Karakterer and Fravær are read at most every [SlowReadGate.INTERVAL_MS], and only on a
+     * session the background policy lets through without spending the rotation budget: a new
+     * grade is never worth rotating the student's login for.
+     */
+    private fun slowReadAllowed(
+        deps: Deps,
+        category: SnapshotCategory,
+        studentId: String,
+        prefs: SharedPreferences,
+    ): Boolean {
+        val nowMs = System.currentTimeMillis()
+        val key = slowReadKey(category, studentId)
+        val last = prefs.getLong(key, 0L).takeIf { it > 0L }
+        if (!SlowReadGate.isDue(last, nowMs)) return false
+        val activity = deps.sessionActivityStore()
+        val decision = BackgroundSessionPolicy.decide(
+            isForeground = deps.appForegroundState().isForeground,
+            lastVerifiedAtMs = activity.lastVerifiedAtMs(studentId),
+            lastRotationAtMs = activity.lastAutologinRotationAtMs(studentId),
+            lastBudgetAttemptAtMs = activity.lastBudgetAttemptAtMs(studentId),
+            nowMs = nowMs,
+        )
+        if (decision != BackgroundSessionPolicy.Decision.Allow) return false
+        prefs.edit { putLong(key, nowMs) }
+        return true
+    }
+
+    private suspend fun runGrades(
+        deps: Deps,
+        studentId: String,
+        snapshots: SnapshotStore,
+        freshHtml: (String) -> String?,
+        prefs: SharedPreferences,
+        nm: NotificationManager,
+        canPost: Boolean,
+    ) {
+        if (!slowReadAllowed(deps, SnapshotCategory.GRADES, studentId, prefs)) return
+        val result = deps.gradeRepository().load(forceRefresh = true)
+        // The repository answers from its cache when Lectio fails; that is not a fresh read.
+        val report = (result as? AppResult.Success)?.data
+            ?.takeIf { freshHtml("grades_$studentId") != null }
+        val outcome = ItemDiff.diff(
+            previous = snapshots.read(SnapshotCategory.GRADES)?.states,
+            current = report?.let(GradeNotices::states),
+            trustEmpty = true,
+        )
+        val nowMs = System.currentTimeMillis()
+        when (outcome) {
+            ItemDiff.Outcome.KeepBaseline -> Unit
+            is ItemDiff.Outcome.Baseline -> snapshots.write(
+                SnapshotCategory.GRADES,
+                NotificationSnapshotDiff.Snapshot(outcome.states, nowMs, SLOW_SCOPE),
+            )
+            is ItemDiff.Outcome.Changes -> {
+                if (canPost && report != null && outcome.all.isNotEmpty()) {
+                    postGradeNotices(outcome, report, nm, deps.settingsStore(), studentId)
+                }
+                snapshots.write(
+                    SnapshotCategory.GRADES,
+                    NotificationSnapshotDiff.Snapshot(outcome.states, nowMs, SLOW_SCOPE),
+                )
+            }
+        }
+    }
+
+    private suspend fun runAbsence(
+        deps: Deps,
+        studentId: String,
+        snapshots: SnapshotStore,
+        prefs: SharedPreferences,
+        nm: NotificationManager,
+        canPost: Boolean,
+    ) {
+        if (!slowReadAllowed(deps, SnapshotCategory.ABSENCE, studentId, prefs)) return
+        // One read-only GET (fraværsårsager). The repository turns a failed read into an empty
+        // list, so an empty answer is never trusted (see ItemDiff).
+        val registrations = (deps.absenceRepository().loadRegistrations() as? AppResult.Success)?.data
+        val outcome = ItemDiff.diff(
+            previous = snapshots.read(SnapshotCategory.ABSENCE)?.states,
+            current = registrations?.let(AbsenceNotices::states),
+            trustEmpty = false,
+        )
+        val nowMs = System.currentTimeMillis()
+        when (outcome) {
+            ItemDiff.Outcome.KeepBaseline -> Unit
+            is ItemDiff.Outcome.Baseline -> snapshots.write(
+                SnapshotCategory.ABSENCE,
+                NotificationSnapshotDiff.Snapshot(outcome.states, nowMs, SLOW_SCOPE),
+            )
+            is ItemDiff.Outcome.Changes -> {
+                val fresh = registrations.orEmpty().filter { it.id in outcome.added }
+                if (canPost && fresh.isNotEmpty()) {
+                    postAbsenceNotices(fresh, nm, deps.settingsStore(), studentId)
+                }
+                snapshots.write(
+                    SnapshotCategory.ABSENCE,
+                    NotificationSnapshotDiff.Snapshot(outcome.states, nowMs, SLOW_SCOPE),
+                )
+            }
+        }
+    }
+
+    /** One per grade, or one InboxStyle summary (opens the centre) when there are more than 3. */
+    private fun postGradeNotices(
+        changes: ItemDiff.Outcome.Changes,
+        report: GradesReport,
+        nm: NotificationManager,
+        settings: SettingsStore,
+        studentId: String,
+    ) {
+        val ctx = applicationContext
+        val body = ctx.getString(R.string.notif_grade_body)
+        val items = changes.all.map { key ->
+            val subject = GradeNotices.subjectFor(key, report)
+            val title = if (key in changes.added) {
+                ctx.getString(R.string.notif_grade_title, subject)
+            } else {
+                ctx.getString(R.string.notif_grade_changed_title, subject)
+            }
+            key to title
+        }
+        when (val plan = NotificationBatch.plan(items)) {
+            is NotificationBatch.Plan.Individual -> plan.items.forEach { (key, title) ->
+                post(
+                    nm = nm,
+                    settings = settings,
+                    studentId = studentId,
+                    identity = "grade:$key",
+                    kind = NotificationKind.GRADE,
+                    title = title,
+                    body = body,
+                    target = NotificationTarget.Grades,
+                    privateContent = true,
+                )
+            }
+            is NotificationBatch.Plan.Summary -> {
+                val entries = plan.items.map { (_, title) ->
+                    NotificationEntry.create(studentId, NotificationKind.GRADE, title, body, NotificationTarget.Grades)
+                }
+                postSummary(
+                    nm = nm,
+                    settings = settings,
+                    identity = "grades:summary",
+                    title = ctx.resources.getQuantityString(
+                        R.plurals.notif_grade_summary_title,
+                        entries.size,
+                        entries.size,
+                    ),
+                    entries = entries,
+                    privateContent = true,
+                )
+            }
+        }
+    }
+
+    private fun postAbsenceNotices(
+        registrations: List<AbsenceRegistration>,
+        nm: NotificationManager,
+        settings: SettingsStore,
+        studentId: String,
+    ) {
+        val ctx = applicationContext
+        val locale = Locale.getDefault()
+        val entries = registrations.map { reg ->
+            val hold = reg.team.ifBlank { reg.activityTitle }
+            val subject = settings.displayNameForSubject(hold, fallback = hold)
+            val title = ctx.getString(R.string.notif_absence_title, AbsenceNotices.label(reg, subject, locale))
+            val body = if (reg.missingCause) {
+                ctx.getString(R.string.notif_absence_body_missing_cause)
+            } else {
+                ctx.getString(R.string.notif_absence_body)
+            }
+            reg to NotificationEntry.create(
+                studentId,
+                NotificationKind.ABSENCE,
+                title,
+                body,
+                NotificationTarget.Absence(reg.id),
+            )
+        }
+        when (val plan = NotificationBatch.plan(entries)) {
+            is NotificationBatch.Plan.Individual -> plan.items.forEach { (reg, entry) ->
+                post(nm, settings, "absence:${reg.id}", entry)
+            }
+            is NotificationBatch.Plan.Summary -> postSummary(
+                nm = nm,
+                settings = settings,
+                identity = "absence:summary",
+                title = ctx.resources.getQuantityString(
+                    R.plurals.notif_absence_summary_title,
+                    plan.items.size,
+                    plan.items.size,
+                ),
+                entries = plan.items.map { it.second },
+                privateContent = false,
+            )
+        }
+    }
+
+    /** "Ny besked fra Jens Jensen" / subject, or "3 nye beskeder" / "Seneste fra …: …". */
+    private fun postMessageNotice(
+        copy: MessageNotices.Copy,
+        nm: NotificationManager,
+        settings: SettingsStore,
+        studentId: String,
+    ) {
+        val ctx = applicationContext
+        val (title, body, target) = when (copy) {
+            is MessageNotices.Copy.Single -> Triple(
+                if (copy.sender.isNotBlank()) {
+                    ctx.getString(R.string.notif_message_from, copy.sender)
+                } else {
+                    ctx.resources.getQuantityString(R.plurals.notif_new_messages_body, 1, 1)
+                },
+                copy.subject,
+                NotificationTarget.Thread(copy.threadId),
+            )
+            is MessageNotices.Copy.Several -> Triple(
+                ctx.resources.getQuantityString(R.plurals.notif_new_messages_body, copy.count, copy.count),
+                if (copy.latestSender.isNotBlank()) {
+                    ctx.getString(R.string.notif_messages_latest, copy.latestSender, copy.latestSubject)
+                } else {
+                    copy.latestSubject
+                },
+                NotificationTarget.Messages,
+            )
+        }
+        post(
+            nm = nm,
+            settings = settings,
+            studentId = studentId,
+            identity = "messages:new",
+            kind = NotificationKind.MESSAGE,
+            title = title,
+            body = body,
+            target = target,
+        )
+    }
+
+    private fun post(
+        nm: NotificationManager,
+        settings: SettingsStore,
+        studentId: String,
+        identity: String,
+        kind: NotificationKind,
+        title: String,
+        body: String,
+        target: NotificationTarget,
+        channelId: String = CHANNEL_ID,
+        privateContent: Boolean = false,
+    ) = post(
+        nm,
+        settings,
+        identity,
+        NotificationEntry.create(studentId, kind, title, body, target),
+        channelId,
+        privateContent,
+    )
+
+    /** Posts [entry] as one notification (tap → its target) and records it in the centre. */
+    private fun post(
+        nm: NotificationManager,
+        settings: SettingsStore,
+        identity: String,
+        entry: NotificationEntry,
+        channelId: String = CHANNEL_ID,
+        privateContent: Boolean = false,
+    ) {
+        val ctx = applicationContext
+        val builder = NotificationCompat.Builder(ctx, channelId)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(ContextCompat.getColor(ctx, R.color.brand_blue))
+            .setContentTitle(entry.title)
+            .setContentIntent(openAppIntent(identity, entry.target, entry.id))
+            .setAutoCancel(true)
+        if (entry.body.isNotBlank()) {
+            builder.setContentText(entry.body).setStyle(NotificationCompat.BigTextStyle().bigText(entry.body))
+        }
+        if (privateContent) {
+            // The lock screen shows the same text (never a grade); the full one only unlocked.
+            builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(
+                    NotificationCompat.Builder(ctx, channelId)
+                        .setSmallIcon(R.drawable.ic_notification)
+                        .setColor(ContextCompat.getColor(ctx, R.color.brand_blue))
+                        .setContentTitle(entry.title)
+                        .setContentText(entry.body)
+                        .build(),
+                )
+        }
+        nm.notify(NotificationSnapshotDiff.notificationId(identity), builder.build())
+        settings.appendNotification(entry)
+    }
+
+    /** One InboxStyle notification for several items; each item still gets its own row in the centre. */
+    private fun postSummary(
+        nm: NotificationManager,
+        settings: SettingsStore,
+        identity: String,
+        title: String,
+        entries: List<NotificationEntry>,
+        privateContent: Boolean,
+    ) {
+        val ctx = applicationContext
+        val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
+        entries.take(MAX_INBOX_LINES).forEach { style.addLine(it.title) }
+        if (entries.size > MAX_INBOX_LINES) {
+            style.setSummaryText(ctx.getString(R.string.notif_summary_more, entries.size - MAX_INBOX_LINES))
+        }
+        val firstLine = entries.firstOrNull()?.title.orEmpty()
+        val builder = NotificationCompat.Builder(ctx, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(ContextCompat.getColor(ctx, R.color.brand_blue))
+            .setContentTitle(title)
+            .setContentText(firstLine)
+            .setStyle(style)
+            .setNumber(entries.size)
+            .setContentIntent(openAppIntent(identity, NotificationTarget.Centre, entryId = null))
+            .setAutoCancel(true)
+        if (privateContent) {
+            builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(
+                    NotificationCompat.Builder(ctx, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_notification)
+                        .setColor(ContextCompat.getColor(ctx, R.color.brand_blue))
+                        .setContentTitle(title)
+                        .build(),
+                )
+        }
+        nm.notify(NotificationSnapshotDiff.notificationId(identity), builder.build())
+        entries.reversed().forEach(settings::appendNotification)
     }
 
     /**
@@ -262,6 +616,7 @@ class NotificationDiffWorker(
         notice: ScheduleNotices.Notice,
         nm: NotificationManager,
         settings: SettingsStore,
+        studentId: String,
     ) {
         val ctx = applicationContext
         val ev = notice.event
@@ -277,14 +632,14 @@ class NotificationDiffWorker(
         )
         val title: String
         val body: String
-        val history: String
+        val kind: NotificationKind
         when (notice) {
             is ScheduleNotices.Notice.StatusChanged -> {
                 val status = ev.statusLabel(ctx)?.lowercase(locale)
                     ?: ctx.getString(R.string.notif_module_changed_fallback)
                 title = ctx.getString(R.string.notif_module_status, status)
                 body = ctx.getString(R.string.notif_event_line, ev.title, dayLabel, ev.timeLabel(ctx))
-                history = ctx.getString(R.string.notif_history_module, title, "${ev.title} · $dayLabel")
+                kind = if (ev.status == EventStatus.CANCELLED) NotificationKind.CANCELLED else NotificationKind.CHANGED
             }
             is ScheduleNotices.Notice.BackOnSchedule -> {
                 val lesson = NotificationText.lessonPhrase(
@@ -299,43 +654,38 @@ class NotificationDiffWorker(
                 )
                 title = ctx.getString(R.string.notif_back_on_schedule_title, lesson)
                 body = ctx.getString(R.string.notif_back_on_schedule_body)
-                history = title
+                kind = NotificationKind.REINSTATED
             }
         }
         // One identity per lesson: "tilbage på skemaet" replaces the earlier "aflyst".
-        val notificationIdentity = "event:${ev.id}"
-        nm.notify(
-            NotificationSnapshotDiff.notificationId(notificationIdentity),
-            NotificationCompat.Builder(ctx, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setColor(ContextCompat.getColor(ctx, R.color.brand_blue))
-                .setContentTitle(title)
-                .setContentText(body)
-                .setContentIntent(
-                    openAppIntent(notificationIdentity, DESTINATION_SCHEDULE, scheduleDate = ev.date),
-                )
-                .setAutoCancel(true)
-                .build(),
+        post(
+            nm = nm,
+            settings = settings,
+            studentId = studentId,
+            identity = "event:${ev.id}",
+            kind = kind,
+            title = title,
+            body = body,
+            target = NotificationTarget.Lesson(ev.date, ev.id.takeIf { it.isNotBlank() }),
         )
-        settings.appendNotificationHistory(history)
     }
 
-    private fun postAssignmentNotice(item: AssignmentItem, nm: NotificationManager, settings: SettingsStore) {
+    private fun postAssignmentNotice(
+        item: AssignmentItem,
+        nm: NotificationManager,
+        settings: SettingsStore,
+        studentId: String,
+    ) {
         val ctx = applicationContext
-        val notificationIdentity = "assignment:${item.id}"
-        nm.notify(
-            NotificationSnapshotDiff.notificationId(notificationIdentity),
-            NotificationCompat.Builder(ctx, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setColor(ContextCompat.getColor(ctx, R.color.brand_blue))
-                .setContentTitle(ctx.getString(R.string.notif_assignment_title, item.title))
-                .setContentText(ctx.getString(R.string.notif_assignment_body, item.team, item.status))
-                .setContentIntent(openAppIntent(notificationIdentity, DESTINATION_ASSIGNMENTS))
-                .setAutoCancel(true)
-                .build(),
-        )
-        settings.appendNotificationHistory(
-            ctx.getString(R.string.notif_history_assignment, item.status, item.title),
+        post(
+            nm = nm,
+            settings = settings,
+            studentId = studentId,
+            identity = "assignment:${item.id}",
+            kind = NotificationKind.ASSIGNMENT,
+            title = ctx.getString(R.string.notif_assignment_title, item.title),
+            body = ctx.getString(R.string.notif_assignment_body, item.team, item.status),
+            target = NotificationTarget.Assignment(item.id.takeIf { it.isNotBlank() }),
         )
     }
 
@@ -386,28 +736,29 @@ class NotificationDiffWorker(
                     } else {
                         ctx.getString(R.string.notif_deadline_due_in_hours, hours)
                     }
-                    val identity = "reminder:${r.item.id}"
-                    nm.notify(
-                        NotificationSnapshotDiff.notificationId(identity),
-                        reminderBuilder(title, ctx.getString(R.string.notif_deadline_body, name(r), deadline(r)))
-                            .setContentIntent(openAppIntent(identity, DESTINATION_ASSIGNMENTS))
-                            .build(),
-                    )
-                    deps.settingsStore().appendNotificationHistory(
-                        ctx.getString(R.string.notif_history_deadline, "$title · ${name(r)}"),
+                    post(
+                        nm = nm,
+                        settings = deps.settingsStore(),
+                        studentId = studentId,
+                        identity = "reminder:${r.item.id}",
+                        kind = NotificationKind.DEADLINE,
+                        title = title,
+                        body = ctx.getString(R.string.notif_deadline_body, name(r), deadline(r)),
+                        target = NotificationTarget.Assignment(r.item.id.takeIf { it.isNotBlank() }),
+                        channelId = REMINDER_CHANNEL_ID,
                     )
                 }
             } else {
-                val title = ctx.getString(R.string.notif_deadline_summary_title, pending.size)
-                val identity = "reminders:deadlines"
-                nm.notify(
-                    NotificationSnapshotDiff.notificationId(identity),
-                    reminderBuilder(title, pending.joinToString("\n") { "${name(it)} · ${deadline(it)}" })
-                        .setContentIntent(openAppIntent(identity, DESTINATION_ASSIGNMENTS))
-                        .build(),
-                )
-                deps.settingsStore().appendNotificationHistory(
-                    ctx.getString(R.string.notif_history_deadline, title),
+                post(
+                    nm = nm,
+                    settings = deps.settingsStore(),
+                    studentId = studentId,
+                    identity = "reminders:deadlines",
+                    kind = NotificationKind.DEADLINE,
+                    title = ctx.getString(R.string.notif_deadline_summary_title, pending.size),
+                    body = pending.joinToString("\n") { "${name(it)} · ${deadline(it)}" },
+                    target = NotificationTarget.Assignment(),
+                    channelId = REMINDER_CHANNEL_ID,
                 )
             }
         }
@@ -454,7 +805,7 @@ class NotificationDiffWorker(
                     val nowMs = System.currentTimeMillis()
                     val added = NotificationSnapshotDiff.addedIds(previous, current.keys, verdict.scope, nowMs)
                     val fresh = HomeworkNotices.added(added, items, today)
-                    if (fresh.isNotEmpty() && canPost) postHomeworkAdded(fresh, today, nm, deps.settingsStore())
+                    if (fresh.isNotEmpty() && canPost) postHomeworkAdded(fresh, today, nm, deps.settingsStore(), studentId)
                     snapshots.write(
                         SnapshotCategory.HOMEWORK,
                         NotificationSnapshotDiff.Snapshot(current, nowMs, verdict.scope),
@@ -473,16 +824,16 @@ class NotificationDiffWorker(
                 .filter { it.isNotBlank() }
                 .distinct()
                 .joinToString(", ")
-            val title = ctx.getString(R.string.notif_homework_title, digest.items.size)
-            val identity = "reminders:homework"
-            nm.notify(
-                NotificationSnapshotDiff.notificationId(identity),
-                reminderBuilder(title, subjects)
-                    .setContentIntent(openAppIntent(identity, DESTINATION_HOMEWORK))
-                    .build(),
-            )
-            deps.settingsStore().appendNotificationHistory(
-                ctx.getString(R.string.notif_history_homework, digest.items.size),
+            post(
+                nm = nm,
+                settings = deps.settingsStore(),
+                studentId = studentId,
+                identity = "reminders:homework",
+                kind = NotificationKind.HOMEWORK,
+                title = ctx.getString(R.string.notif_homework_title, digest.items.size),
+                body = subjects,
+                target = NotificationTarget.Homework(date = digest.date),
+                channelId = REMINDER_CHANNEL_ID,
             )
         }
         prefs.edit { putString(lastKey, NotificationDeepLink.encodeDate(digest.date)) }
@@ -494,6 +845,7 @@ class NotificationDiffWorker(
         today: LocalDate,
         nm: NotificationManager,
         settings: SettingsStore,
+        studentId: String,
     ) {
         val ctx = applicationContext
         val target = HomeworkNotices.nextSchoolDay(today)
@@ -518,42 +870,33 @@ class NotificationDiffWorker(
                     .joinToString(": ")
             }
         }
-        val identity = "homework:added:$target:" + items.joinToString(",") { it.id }
-        val builder = NotificationCompat.Builder(ctx, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setColor(ContextCompat.getColor(ctx, R.color.brand_blue))
-            .setContentTitle(title)
-            .setContentIntent(openAppIntent(identity, DESTINATION_HOMEWORK))
-            .setAutoCancel(true)
-        if (body.isNotBlank()) {
-            builder.setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
-        }
-        nm.notify(NotificationSnapshotDiff.notificationId(identity), builder.build())
-        settings.appendNotificationHistory(title)
+        post(
+            nm = nm,
+            settings = settings,
+            studentId = studentId,
+            identity = "homework:added:$target:" + items.joinToString(",") { it.id },
+            kind = NotificationKind.HOMEWORK,
+            title = title,
+            body = body,
+            target = NotificationTarget.Homework(
+                id = items.singleOrNull()?.id?.takeIf { it.isNotBlank() },
+                date = target,
+            ),
+        )
     }
-
-    private fun reminderBuilder(title: String, body: String): NotificationCompat.Builder =
-        NotificationCompat.Builder(applicationContext, REMINDER_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setColor(ContextCompat.getColor(applicationContext, R.color.brand_blue))
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setAutoCancel(true)
 
     private fun openAppIntent(
         notificationKey: String,
-        destination: String,
-        scheduleDate: LocalDate? = null,
+        target: NotificationTarget,
+        entryId: String?,
     ): PendingIntent = PendingIntent.getActivity(
         applicationContext,
         NotificationSnapshotDiff.notificationId(notificationKey),
         Intent(applicationContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_DESTINATION, destination)
-            scheduleDate?.let {
-                putExtra(NotificationDeepLink.EXTRA_SCHEDULE_DATE, NotificationDeepLink.encodeDate(it))
-            }
+            putExtra(EXTRA_TARGET, NotificationTarget.encode(target))
+            NotificationRouting.destinationFor(target)?.let { putExtra(EXTRA_DESTINATION, it) }
+            entryId?.let { putExtra(EXTRA_ENTRY_ID, it) }
         },
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
@@ -586,16 +929,27 @@ class NotificationDiffWorker(
     companion object {
         const val CHANNEL_ID = "betterlectio"
         const val EXTRA_DESTINATION = "dk.betterlectio.android.notification.DESTINATION"
+
+        /** [NotificationTarget.encode] of where the tap leads (next to [EXTRA_DESTINATION] for older builds' logic). */
+        const val EXTRA_TARGET = "dk.betterlectio.android.notification.TARGET"
+
+        /** The centre row this notification created; a tap marks it read. */
+        const val EXTRA_ENTRY_ID = "dk.betterlectio.android.notification.ENTRY_ID"
         const val DESTINATION_SCHEDULE = "schedule"
         const val DESTINATION_MESSAGES = "messages"
         const val DESTINATION_ASSIGNMENTS = "assignments"
         const val DESTINATION_HOMEWORK = "homework"
+        const val DESTINATION_MORE = "more"
         const val REMINDER_CHANNEL_ID = "betterlectio_reminders"
         private const val MAX_INDIVIDUAL_REMINDERS = 2
         private const val WORK_NAME = "bl_notif_poll"
 
         private const val MAX_EVENT_NOTIFICATIONS = 5
         private const val MAX_ASSIGNMENT_NOTIFICATIONS = 3
+        private const val MAX_INBOX_LINES = 5
+
+        /** Karakterer and Fravær have no list scope to compare; one fixed fingerprint. */
+        private const val SLOW_SCOPE = "v1"
 
         /** File timestamps can be coarse; a cache write this close to the run start is ours. */
         private const val FRESH_TOLERANCE_MS = 2_000L
@@ -605,7 +959,13 @@ class NotificationDiffWorker(
             MESSAGES("messages"),
             ASSIGNMENTS("assignments"),
             HOMEWORK("homework"),
+            GRADES("grades"),
+            ABSENCE("absence"),
         }
+
+        /** When Karakterer / Fravær were last read for [studentId] (see [SlowReadGate]). */
+        private fun slowReadKey(category: SnapshotCategory, studentId: String) =
+            "slow_read_v1_${category.key}_$studentId"
 
         /**
          * Per-student snapshots in `notif_snapshots`. v3 adds the time and scope; the first run

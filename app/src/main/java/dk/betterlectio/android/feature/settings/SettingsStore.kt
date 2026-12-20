@@ -4,7 +4,13 @@ import android.content.Context
 import androidx.core.content.edit
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dk.betterlectio.android.core.i18n.AppLocale
+import dk.betterlectio.android.core.lectio.session.AuthState
+import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.model.Student
+import dk.betterlectio.android.feature.notifications.NotificationCheckStatus
+import dk.betterlectio.android.feature.notifications.NotificationEntry
+import dk.betterlectio.android.feature.notifications.NotificationHistory
+import dk.betterlectio.android.feature.notifications.NotificationKind
 import dk.betterlectio.android.feature.schedule.EventStatus
 import dk.betterlectio.android.feature.schedule.ScheduleEvent
 import dk.betterlectio.android.feature.supabase.SupabaseSubjectMapping
@@ -14,12 +20,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import timber.log.Timber
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 
 enum class AppearanceMode { SYSTEM, LIGHT, DARK }
@@ -36,6 +47,8 @@ enum class AppLanguage { SYSTEM, DANISH, ENGLISH }
 class SettingsStore @Inject constructor(
     @ApplicationContext context: Context,
     private val supabaseSubjects: SupabaseSubjectService,
+    /** Provider: only read lazily, for whose notification history is shown (no init cycle). */
+    private val sessionProvider: Provider<SessionController>,
 ) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("bl_settings", Context.MODE_PRIVATE)
@@ -84,6 +97,14 @@ class SettingsStore @Inject constructor(
     private val _notifLiveLesson = MutableStateFlow(prefs.getBoolean("notif_live_lesson", true))
     val notifLiveLesson: StateFlow<Boolean> = _notifLiveLesson.asStateFlow()
 
+    /** "Ny karakter i …" (default on; first read after upgrade or re-enable is a silent baseline). */
+    private val _notifGrades = MutableStateFlow(prefs.getBoolean(KEY_NOTIF_GRADES, true))
+    val notifGrades: StateFlow<Boolean> = _notifGrades.asStateFlow()
+
+    /** "Nyt fravær: …" (default on; same baseline rule). */
+    private val _notifAbsence = MutableStateFlow(prefs.getBoolean(KEY_NOTIF_ABSENCE, true))
+    val notifAbsence: StateFlow<Boolean> = _notifAbsence.asStateFlow()
+
     /** When true, never append the BetterLectio signature on send/reply. */
     private val _disableSignature = MutableStateFlow(prefs.getBoolean("disable_signature", false))
     val disableSignature: StateFlow<Boolean> = _disableSignature.asStateFlow()
@@ -108,8 +129,26 @@ class SettingsStore @Inject constructor(
     private val _lessonMappings = MutableStateFlow<Map<String, ResolvedLessonMapping>>(emptyMap())
     val lessonMappings: StateFlow<Map<String, ResolvedLessonMapping>> = _lessonMappings.asStateFlow()
 
-    private val _notificationHistory = MutableStateFlow(loadNotificationHistory())
-    val notificationHistory: StateFlow<List<String>> = _notificationHistory.asStateFlow()
+    // Notification centre: entries and the last poll per student, loaded on first use.
+    private val historyLock = Any()
+    private val _historyByStudent = MutableStateFlow<Map<String, List<NotificationEntry>>>(emptyMap())
+    private val _checkStatusByStudent = MutableStateFlow<Map<String, NotificationCheckStatus>>(emptyMap())
+    private val _historyStudentId = MutableStateFlow<String?>(null)
+
+    /** The signed-in student's notification centre, newest first. */
+    val notificationHistory: StateFlow<List<NotificationEntry>> =
+        combine(_historyStudentId, _historyByStudent) { id, all -> id?.let { all[it] }.orEmpty() }
+            .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    val unreadNotificationCount: StateFlow<Int> = notificationHistory
+        .map(NotificationHistory::unreadCount)
+        .stateIn(scope, SharingStarted.Eagerly, 0)
+
+    /** Last background poll for the signed-in student (status line in the centre). */
+    val notificationCheckStatus: StateFlow<NotificationCheckStatus> =
+        combine(_historyStudentId, _checkStatusByStudent) { id, all ->
+            id?.let { all[it] } ?: NotificationCheckStatus()
+        }.stateIn(scope, SharingStarted.Eagerly, NotificationCheckStatus())
 
     /**
      * Derived maps for Compose collectors that still key by display/canonical string.
@@ -124,6 +163,12 @@ class SettingsStore @Inject constructor(
     private val _derivedColors = MutableStateFlow<Map<String, Long>>(emptyMap())
 
     init {
+        // Whose notification centre is shown follows the signed-in student.
+        scope.launch {
+            runCatching {
+                sessionProvider.get().authState.collect { refreshNotificationStudent() }
+            }.onFailure { Timber.w(it, "SettingsStore: could not follow the signed-in student") }
+        }
         SubjectMapper.mappingProvider = { key -> _lessonMappings.value[key] }
         SubjectMapper.subjectInfoProvider = {
             _lessonMappings.value.values.map { m ->
@@ -196,6 +241,16 @@ class SettingsStore @Inject constructor(
     fun setNotifLiveLesson(v: Boolean) {
         prefs.edit { putBoolean("notif_live_lesson", v) }
         _notifLiveLesson.value = v
+    }
+
+    fun setNotifGrades(v: Boolean) {
+        prefs.edit { putBoolean(KEY_NOTIF_GRADES, v) }
+        _notifGrades.value = v
+    }
+
+    fun setNotifAbsence(v: Boolean) {
+        prefs.edit { putBoolean(KEY_NOTIF_ABSENCE, v) }
+        _notifAbsence.value = v
     }
 
     fun setAbsenceLimitPercent(value: Double) {
@@ -581,16 +636,113 @@ class SettingsStore @Inject constructor(
 
     // ── Notification history ──────────────────────────────────────────
 
+    /** A structured entry from the worker (or a debug seed); [NotificationEntry.studentId] picks the list. */
+    fun appendNotification(entry: NotificationEntry) {
+        if (entry.studentId.isBlank()) return
+        updateHistory(entry.studentId) { listOf(entry) + it }
+    }
+
+    /** Plain line from older call sites (sent-message receipts): an OTHER entry without a target. */
     fun appendNotificationHistory(entry: String) {
-        val next = (listOf("${System.currentTimeMillis()}|$entry") + _notificationHistory.value).take(50)
-        prefs.edit { putString("notif_history", next.joinToString("\n")) }
-        _notificationHistory.value = next
+        val studentId = activeHistoryStudentId() ?: return
+        appendNotification(NotificationEntry.create(studentId, NotificationKind.OTHER, entry))
+    }
+
+    fun markNotificationRead(id: String) {
+        val studentId = activeHistoryStudentId() ?: return
+        updateHistory(studentId) { NotificationHistory.markRead(it, id) }
+    }
+
+    fun markAllNotificationsRead() {
+        val studentId = activeHistoryStudentId() ?: return
+        updateHistory(studentId) { NotificationHistory.markAllRead(it) }
     }
 
     fun clearNotificationHistory() {
-        prefs.edit { remove("notif_history") }
-        _notificationHistory.value = emptyList()
+        val studentId = activeHistoryStudentId() ?: return
+        updateHistory(studentId) { emptyList() }
     }
+
+    /** The worker finished a run that reached Lectio. */
+    fun recordNotificationCheck(studentId: String, atMs: Long = System.currentTimeMillis()) {
+        prefs.edit { putLong(checkedAtKey(studentId), atMs) }
+        updateCheckStatus(studentId) { it.copy(checkedAtMs = atMs) }
+    }
+
+    /** The worker found Lectio logged out; notifications wait until the student signs in again. */
+    fun recordNotificationPause(studentId: String, atMs: Long = System.currentTimeMillis()) {
+        prefs.edit { putLong(pausedAtKey(studentId), atMs) }
+        updateCheckStatus(studentId) { it.copy(pausedAtMs = atMs) }
+    }
+
+    /** Re-reads whose centre is shown; call when the signed-in student may have changed. */
+    fun refreshNotificationStudent() {
+        val id = runCatching { sessionProvider.get().authState.value }
+            .getOrNull()
+            .let { (it as? AuthState.Authenticated)?.student?.studentId }
+        if (id != null) ensureHistoryLoaded(id)
+        _historyStudentId.value = id
+    }
+
+    private fun activeHistoryStudentId(): String? {
+        _historyStudentId.value?.let { return it }
+        // authState, not currentStudent: that getter may restore the session as a side effect.
+        val id = runCatching { sessionProvider.get().authState.value }.getOrNull()
+            .let { (it as? AuthState.Authenticated)?.student?.studentId }
+            ?: currentStudentId
+        if (id != null) {
+            ensureHistoryLoaded(id)
+            _historyStudentId.value = id
+        }
+        return id
+    }
+
+    private fun updateHistory(studentId: String, change: (List<NotificationEntry>) -> List<NotificationEntry>) {
+        synchronized(historyLock) {
+            val current = ensureHistoryLoaded(studentId)
+            val next = NotificationHistory.prune(change(current), System.currentTimeMillis())
+            prefs.edit { putString(historyKey(studentId), NotificationHistory.encode(next)) }
+            _historyByStudent.value = _historyByStudent.value + (studentId to next)
+        }
+    }
+
+    /** Loads (once) and returns [studentId]'s entries; migrates the old global list the first time. */
+    private fun ensureHistoryLoaded(studentId: String): List<NotificationEntry> = synchronized(historyLock) {
+        _historyByStudent.value[studentId]?.let { return it }
+        val now = System.currentTimeMillis()
+        val stored = prefs.getString(historyKey(studentId), null)
+        val entries = if (stored != null) {
+            NotificationHistory.prune(NotificationHistory.decode(stored), now)
+        } else {
+            val legacy = prefs.getString(KEY_LEGACY_HISTORY, null)
+            NotificationHistory.migrateLegacy(legacy, studentId, now).also { migrated ->
+                prefs.edit {
+                    putString(historyKey(studentId), NotificationHistory.encode(migrated))
+                    remove(KEY_LEGACY_HISTORY)
+                }
+            }
+        }
+        _historyByStudent.value = _historyByStudent.value + (studentId to entries)
+        _checkStatusByStudent.value = _checkStatusByStudent.value + (
+            studentId to NotificationCheckStatus(
+                checkedAtMs = prefs.getLong(checkedAtKey(studentId), 0L).takeIf { it > 0L },
+                pausedAtMs = prefs.getLong(pausedAtKey(studentId), 0L).takeIf { it > 0L },
+            )
+        )
+        entries
+    }
+
+    private fun updateCheckStatus(studentId: String, change: (NotificationCheckStatus) -> NotificationCheckStatus) {
+        synchronized(historyLock) {
+            ensureHistoryLoaded(studentId)
+            val current = _checkStatusByStudent.value[studentId] ?: NotificationCheckStatus()
+            _checkStatusByStudent.value = _checkStatusByStudent.value + (studentId to change(current))
+        }
+    }
+
+    private fun historyKey(studentId: String) = "notif_history_v2_$studentId"
+    private fun checkedAtKey(studentId: String) = "notif_checked_at_$studentId"
+    private fun pausedAtKey(studentId: String) = "notif_paused_at_$studentId"
 
     companion object {
         const val PRIVACY_POLICY_URL = "https://betterlectio.dk/privatlivspolitik"
@@ -604,6 +756,9 @@ class SettingsStore @Inject constructor(
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
         private const val KEY_USE_SUBJECT_COLORS = "use_subject_colors"
         private const val KEY_ABSENCE_LIMIT = "absence_limit_percent"
+        private const val KEY_NOTIF_GRADES = "notif_grades"
+        private const val KEY_NOTIF_ABSENCE = "notif_absence"
+        private const val KEY_LEGACY_HISTORY = "notif_history"
         const val DEFAULT_ABSENCE_LIMIT = 10.0
         const val MIN_ABSENCE_LIMIT = 1.0
         const val MAX_ABSENCE_LIMIT = 50.0
@@ -648,11 +803,6 @@ class SettingsStore @Inject constructor(
     private fun loadCalendarStyle(): CalendarStyle =
         runCatching { CalendarStyle.valueOf(prefs.getString("calendar_style", null) ?: "PROFESSIONAL") }
             .getOrDefault(CalendarStyle.PROFESSIONAL)
-
-    private fun loadNotificationHistory(): List<String> {
-        val raw = prefs.getString("notif_history", null) ?: return emptyList()
-        return raw.split('\n').filter { it.isNotBlank() }
-    }
 
     private fun loadLessonMappingCache(): Map<String, Map<String, ResolvedLessonMapping>> {
         val raw = prefs.getString(KEY_LESSON_CACHE, null) ?: return emptyMap()

@@ -406,8 +406,6 @@
     <string name="settings_notif_messages">New messages</string>
     <string name="settings_notif_assignments">Assignments</string>
     <string name="settings_notif_history">Notification history</string>
-    <string name="settings_notif_history_empty">No events yet.</string>
-    <string name="settings_notif_history_clear">Clear history</string>
     <string name="settings_privacy">Privacy policy</string>
     <string name="settings_browser_extension">Browser extension</string>
     <string name="settings_clear_cache">Clear cache</string>
@@ -528,13 +526,8 @@
     <string name="notif_module_status">Module %1$s</string>
     <string name="notif_module_changed_fallback">changed</string>
     <string name="notif_event_line">%1$s · %2$s · %3$s</string>
-    <string name="notif_new_messages_title">New messages</string>
-    <string name="notif_new_messages_body">You have %1$d new unread message(s)</string>
-    <string name="notif_history_new_messages">New messages: %1$d</string>
     <string name="notif_assignment_title">Assignment: %1$s</string>
     <string name="notif_assignment_body">%1$s · %2$s</string>
-    <string name="notif_history_assignment">Assignment %1$s: %2$s</string>
-    <string name="notif_history_module">%1$s: %2$s</string>
 
     <string name="live_channel_name">Ongoing lesson</string>
     <string name="live_lesson_in_progress">Lesson in progress</string>
@@ -689,9 +682,7 @@
     <string name="notif_deadline_due_within_hour">Due in less than an hour</string>
     <string name="notif_deadline_body">%1$s · due %2$s</string>
     <string name="notif_deadline_summary_title">%1$d deadlines within a day</string>
-    <string name="notif_history_deadline">Reminder: %1$s</string>
     <string name="notif_homework_title">Homework for tomorrow (%1$d)</string>
-    <string name="notif_history_homework">Homework for tomorrow: %1$d</string>
     <string name="assignment_deadline_exact">Due: %1$s</string>
     <string name="assignment_entry_teacher">Teacher</string>
     <!-- Spørgeskemaer -->
@@ -940,4 +931,54 @@
     <string name="grades_whatif_remove">Remove grade</string>
     <string name="grades_whatif_real_grade">Got %1$s</string>
     <string name="grades_whatif_close">Close</string>
+    <!-- Notification centre, grade and absence notifications -->
+    <string name="notif_message_from">New message from %1$s</string>
+    <string name="notif_messages_latest">Latest from %1$s: %2$s</string>
+    <string name="notif_grade_title">New grade in %1$s</string>
+    <string name="notif_grade_changed_title">Grade changed in %1$s</string>
+    <string name="notif_grade_body">Tap to see it</string>
+    <string name="notif_absence_title">New absence: %1$s</string>
+    <string name="notif_absence_body_missing_cause">Remember to give a reason</string>
+    <string name="notif_absence_body">Tap to see it</string>
+    <string name="notif_summary_more">+%1$d more</string>
+    <string name="settings_notif_grades">New grades</string>
+    <string name="settings_notif_grades_hint">Checked at most every 6 hours. The grade never shows on the lock screen</string>
+    <string name="settings_notif_absence">New absence</string>
+    <string name="settings_notif_absence_hint">Checked at most every 6 hours</string>
+    <string name="notif_centre_title">Notifications</string>
+    <string name="notif_centre_today">Today</string>
+    <string name="notif_centre_yesterday">Yesterday</string>
+    <string name="notif_centre_earlier">Earlier</string>
+    <string name="notif_centre_mark_all_read">Mark all as read</string>
+    <string name="notif_centre_clear">Clear</string>
+    <string name="notif_centre_clear_confirm_title">Clear notifications?</string>
+    <string name="notif_centre_clear_confirm_body">The list will be emptied. This can\'t be undone.</string>
+    <string name="notif_centre_checked">Checked %1$s ago</string>
+    <string name="notif_centre_checked_now">Checked just now</string>
+    <string name="notif_centre_not_checked">Not checked yet</string>
+    <string name="notif_centre_paused">Paused – Lectio is logged out</string>
+    <string name="notif_centre_empty_title">No notifications yet</string>
+    <string name="notif_centre_empty_body">Schedule changes, messages, deadlines and grades show up here.</string>
+    <string name="notif_centre_ago_minutes">%1$d min</string>
+    <string name="notif_centre_ago_hours">%1$d h</string>
+    <plurals name="notif_new_messages_body">
+        <item quantity="one">%1$d new message</item>
+        <item quantity="other">%1$d new messages</item>
+    </plurals>
+    <plurals name="notif_grade_summary_title">
+        <item quantity="one">%1$d new grade</item>
+        <item quantity="other">%1$d new grades</item>
+    </plurals>
+    <plurals name="notif_absence_summary_title">
+        <item quantity="one">%1$d new absence</item>
+        <item quantity="other">%1$d new absences</item>
+    </plurals>
+    <plurals name="notif_centre_ago_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <plurals name="notif_centre_unread">
+        <item quantity="one">%1$d unread</item>
+        <item quantity="other">%1$d unread</item>
+    </plurals>
 </resources>

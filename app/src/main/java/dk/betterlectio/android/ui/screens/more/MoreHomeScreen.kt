@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Grade
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MeetingRoom
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.outlined.Feedback
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -47,7 +49,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,6 +60,7 @@ import dk.betterlectio.android.feature.directory.DirectoryEntityKind
 import dk.betterlectio.android.feature.referral.referralUnlockProgress
 import dk.betterlectio.android.ui.components.PersonAvatar
 import dk.betterlectio.android.ui.components.SectionHeader
+import dk.betterlectio.android.ui.screens.notifications.rememberUnreadNotificationCount
 
 @Composable
 internal fun MoreRoot(
@@ -72,6 +77,7 @@ internal fun MoreRoot(
     onOpenFeedback: () -> Unit,
     onLogout: () -> Unit,
 ) {
+    val unreadNotifications = rememberUnreadNotificationCount()
     val unlock = referralUnlockProgress(referralConversions ?: 0)
     val referralSubtitle = when {
         referralConversions == null -> null
@@ -137,6 +143,14 @@ internal fun MoreRoot(
                     }
                 }
             }
+        }
+        item(key = "notifications") {
+            MoreLink(
+                icon = Icons.Default.Notifications,
+                title = stringResource(R.string.notif_centre_title),
+                badgeCount = unreadNotifications,
+                onClick = { onNavigate(MoreDestination.NOTIF_HISTORY) },
+            )
         }
         item { SectionHeader(stringResource(R.string.more_section_school)) }
         item {
@@ -332,8 +346,14 @@ internal fun MoreLink(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String? = null,
+    badgeCount: Int = 0,
     onClick: () -> Unit,
 ) {
+    val badgeLabel = if (badgeCount > 0) {
+        pluralStringResource(R.plurals.notif_centre_unread, badgeCount, badgeCount)
+    } else {
+        null
+    }
     ListItem(
         headlineContent = { Text(title, style = MaterialTheme.typography.bodyLarge) },
         supportingContent = subtitle?.let {
@@ -351,6 +371,17 @@ internal fun MoreLink(
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        },
+        trailingContent = badgeLabel?.let { label ->
+            {
+                Badge(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.semantics { contentDescription = label },
+                ) {
+                    Text(if (badgeCount > 99) "99+" else badgeCount.toString())
+                }
+            }
         },
         modifier = Modifier.clickable(onClick = onClick),
         colors = ListItemDefaults.colors(

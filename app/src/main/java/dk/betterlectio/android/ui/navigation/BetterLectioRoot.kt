@@ -54,6 +54,10 @@ import dk.betterlectio.android.feature.directory.DirectoryEntity
 import dk.betterlectio.android.feature.feedback.ShakeInteractionGate
 import dk.betterlectio.android.feature.forside.NeedsYouRanking
 import dk.betterlectio.android.feature.forside.PendingOverviewTarget
+import dk.betterlectio.android.feature.notifications.NotificationTarget
+import dk.betterlectio.android.feature.notifications.PendingNotificationTarget
+import dk.betterlectio.android.feature.notifications.PendingNotificationThread
+import dk.betterlectio.android.feature.schedule.PendingScheduleDate
 import dk.betterlectio.android.feature.messages.MessageRepository
 import dk.betterlectio.android.feature.review.ReviewPromptCoordinator
 import dk.betterlectio.android.feature.settings.SettingsStore
@@ -125,6 +129,9 @@ private fun AuthenticatedShell(
     val reviewPromptCoordinator = remember { entryPoint.reviewPromptCoordinator() }
     val shakeGate = remember { entryPoint.shakeInteractionGate() }
     val pendingOverviewTarget = remember { entryPoint.pendingOverviewTarget() }
+    val pendingNotificationTarget = remember { entryPoint.pendingNotificationTarget() }
+    val pendingNotificationThread = remember { entryPoint.pendingNotificationThread() }
+    val pendingScheduleDate = remember { entryPoint.pendingScheduleDate() }
     val unreadCount by messageRepository.unreadCount.collectAsStateWithLifecycle()
     val reviewPromptVisible by reviewPromptCoordinator.softPromptVisible.collectAsStateWithLifecycle()
 
@@ -179,6 +186,53 @@ private fun AuthenticatedShell(
                 launchSingleTop = true
                 restoreState = true
             }
+        }
+    }
+
+    // A notification tap or a row in the notification centre → the screen that shows it.
+    // Waits for onboarding like the plain tab destination above.
+    val notificationTarget by pendingNotificationTarget.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(notificationTarget, showOnboarding) {
+        if (notificationTarget == null || showOnboarding) return@LaunchedEffect
+        val target = pendingNotificationTarget.consume() ?: return@LaunchedEffect
+        val destination = when (target) {
+            is NotificationTarget.Lesson -> {
+                pendingScheduleDate.offer(target.date)
+                AppDestination.Schedule
+            }
+            is NotificationTarget.Thread -> {
+                pendingNotificationThread.offer(target.id)
+                AppDestination.Messages
+            }
+            NotificationTarget.Messages -> AppDestination.Messages
+            is NotificationTarget.Assignment -> {
+                target.exerciseId?.let { pendingOverviewTarget.offer(NeedsYouRanking.Target.Assignment(it)) }
+                AppDestination.Assignments
+            }
+            is NotificationTarget.Homework -> {
+                target.id?.let { pendingOverviewTarget.offer(NeedsYouRanking.Target.Homework(it)) }
+                AppDestination.Homework
+            }
+            NotificationTarget.Grades -> {
+                moreRequests.openGrades()
+                AppDestination.More
+            }
+            is NotificationTarget.Absence -> {
+                moreRequests.openAbsence()
+                AppDestination.More
+            }
+            NotificationTarget.Centre -> {
+                moreRequests.openNotifications()
+                AppDestination.More
+            }
+            NotificationTarget.None -> return@LaunchedEffect
+        }
+        navController.navigate(destination.route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
         }
     }
 
@@ -456,4 +510,7 @@ interface AuthenticatedShellEntryPoint {
     fun reviewPromptCoordinator(): ReviewPromptCoordinator
     fun shakeInteractionGate(): ShakeInteractionGate
     fun pendingOverviewTarget(): PendingOverviewTarget
+    fun pendingNotificationTarget(): PendingNotificationTarget
+    fun pendingNotificationThread(): PendingNotificationThread
+    fun pendingScheduleDate(): PendingScheduleDate
 }

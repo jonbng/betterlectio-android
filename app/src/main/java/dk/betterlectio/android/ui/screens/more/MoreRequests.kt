@@ -11,6 +11,12 @@ sealed interface MoreRequest {
 
     /** 'Mangler årsag' in Skema's 'Brug for dig': open Fravær. */
     data class OpenAbsence(override val id: Long) : MoreRequest
+
+    /** A grade notification: open Karakterer. */
+    data class OpenGrades(override val id: Long) : MoreRequest
+
+    /** A summary notification: open the notification centre. */
+    data class OpenNotifications(override val id: Long) : MoreRequest
 }
 
 /**
@@ -37,6 +43,12 @@ class MoreRequests {
 
     fun openAbsence(): MoreRequest.OpenAbsence =
         MoreRequest.OpenAbsence(nextId++).also { pending = it }
+
+    fun openGrades(): MoreRequest.OpenGrades =
+        MoreRequest.OpenGrades(nextId++).also { pending = it }
+
+    fun openNotifications(): MoreRequest.OpenNotifications =
+        MoreRequest.OpenNotifications(nextId++).also { pending = it }
 
     /**
      * Take [request] if it is still the pending one. False when it was already taken or replaced.

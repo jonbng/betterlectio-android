@@ -251,7 +251,13 @@ class MoreViewModel @Inject constructor(
         feedbackOpenRequests.requestOpen(dk.betterlectio.android.feature.feedback.FeedbackOpenMode.INBOX)
     }
 
+    /** The notification centre opens from Indstillinger or from the Mere menu; back returns there. */
+    private var notifHistoryFromSettings = true
+
     fun navigate(dest: MoreDestination) {
+        if (dest == MoreDestination.NOTIF_HISTORY) {
+            notifHistoryFromSettings = _state.value.destination == MoreDestination.SETTINGS
+        }
         _state.update {
             it.copy(
                 destination = dest,
@@ -309,6 +315,8 @@ class MoreViewModel @Inject constructor(
     fun back() {
         val s = _state.value
         when {
+            s.destination == MoreDestination.NOTIF_HISTORY && !notifHistoryFromSettings ->
+                _state.update { it.copy(destination = MoreDestination.ROOT, error = null) }
             s.destination == MoreDestination.SUBJECT_COLORS || s.destination == MoreDestination.NOTIF_HISTORY ->
                 _state.update { it.copy(destination = MoreDestination.SETTINGS, error = null) }
             s.gradeDetail != null -> _state.update { it.copy(gradeDetail = null) }
@@ -339,6 +347,8 @@ class MoreViewModel @Inject constructor(
                 val tab = initialAbsenceTab(NeedsYouRanking.Target.Absence)
                 _state.update { it.copy(absenceTabRequest = AbsenceTabRequest(tab, request.id)) }
             }
+            is MoreRequest.OpenGrades -> navigate(MoreDestination.GRADES)
+            is MoreRequest.OpenNotifications -> navigate(MoreDestination.NOTIF_HISTORY)
         }
     }
 

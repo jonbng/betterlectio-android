@@ -36,6 +36,7 @@ import dk.betterlectio.android.feature.messages.MessageRepository
 import dk.betterlectio.android.feature.messages.MessageThread
 import dk.betterlectio.android.feature.messages.MessageThreadDetail
 import dk.betterlectio.android.feature.messages.PendingComposeRecipient
+import dk.betterlectio.android.feature.notifications.PendingNotificationThread
 import dk.betterlectio.android.feature.review.ReviewPromptCoordinator
 import dk.betterlectio.android.feature.review.ReviewTrigger
 import kotlinx.coroutines.TimeoutCancellationException
@@ -147,6 +148,7 @@ class MessagesViewModel @Inject constructor(
     private val reviewPromptCoordinator: ReviewPromptCoordinator,
     private val drafts: MessageDraftStore,
     private val outbox: MessageOutbox,
+    private val pendingThread: PendingNotificationThread,
 ) : ViewModel() {
     private val _state = MutableStateFlow(MessagesUiState())
     val state: StateFlow<MessagesUiState> = _state.asStateFlow()
@@ -180,6 +182,27 @@ class MessagesViewModel @Inject constructor(
                 openCompose(preselected = listOf(recipient))
             }
         }
+        viewModelScope.launch {
+            pendingThread.pending.collect { offered ->
+                if (offered == null) return@collect
+                val threadId = pendingThread.consume() ?: return@collect
+                openNotifiedThread(threadId)
+            }
+        }
+    }
+
+    /**
+     * A "Ny besked fra …" tap: open that thread once the list has loaded. The poll found it in
+     * Ulæst, so that (cached) list is the fallback; if it is in neither, the list stays.
+     */
+    private suspend fun openNotifiedThread(threadId: String) {
+        refreshJob?.join()
+        val thread = _state.value.threads.firstOrNull { it.id == threadId }
+            ?: (repository.loadFolder(MessageFolder.UNREAD, forceRefresh = false) as? AppResult.Success)
+                ?.data
+                ?.firstOrNull { it.id == threadId }
+            ?: return
+        openThread(thread)
     }
 
     fun refresh(force: Boolean = false) {
