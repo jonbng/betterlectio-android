@@ -373,7 +373,7 @@ class AuthSessionInstaller @Inject constructor(
         val student = sessionController.currentStudent
         if (student == null || student.isDemo) {
             // Already signed out (e.g. session-lost handler) — still wipe residual jars.
-            sessionController.clearSession()
+            sessionController.clearSession(explicitLogout = true)
             bgScope.launch {
                 runCatching { sessionExternalWiper.wipeExternalAuthState() }
             }
@@ -382,7 +382,7 @@ class AuthSessionInstaller @Inject constructor(
         lastSchoolStore.remember(student, LastSchoolReason.LOGGED_OUT)
         AppAnalytics.captureLoggedOut(student)
         AppAnalytics.reset()
-        sessionController.clearSession()
+        sessionController.clearSession(explicitLogout = true)
         bgScope.launch {
             runCatching { sessionExternalWiper.wipeExternalAuthState() }
                 .onFailure { Timber.w(it, "External wipe on logout failed") }

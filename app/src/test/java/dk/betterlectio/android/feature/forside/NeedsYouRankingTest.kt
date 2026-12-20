@@ -49,7 +49,7 @@ class NeedsYouRankingTest {
             ),
         )
         assertEquals(
-            listOf(Group.MISSING_CAUSE, Group.OVERDUE, Group.TODAY, Group.TODAY, Group.TOMORROW, Group.THIS_WEEK),
+            listOf(Group.MISSING_CAUSE, Group.OVERDUE, Group.TODAY, Group.TODAY, Group.TOMORROW, Group.NEXT_7_DAYS),
             items.map { it.group },
         )
         // Same group: soonest first (the 12:25 lesson before the 16:00 deadline).
@@ -77,7 +77,7 @@ class NeedsYouRankingTest {
         assertEquals(Group.OVERDUE, NeedsYouRanking.deadlineGroup(now, now))
         assertEquals(Group.TODAY, NeedsYouRanking.deadlineGroup(now.withHour(23).withMinute(59), now))
         assertEquals(Group.TOMORROW, NeedsYouRanking.deadlineGroup(today.plusDays(1).atTime(0, 30), now))
-        assertEquals(Group.THIS_WEEK, NeedsYouRanking.deadlineGroup(today.plusDays(7).atTime(23, 59), now))
+        assertEquals(Group.NEXT_7_DAYS, NeedsYouRanking.deadlineGroup(today.plusDays(7).atTime(23, 59), now))
         assertNull(NeedsYouRanking.deadlineGroup(today.plusDays(8).atTime(8, 0), now))
     }
 
@@ -186,7 +186,7 @@ class NeedsYouRankingTest {
         val friday = LocalDateTime.of(2026, 12, 18, 18, 0)
         val monday = LocalDate.of(2026, 12, 21)
         val item = NeedsYouRanking.homeworkItems(listOf(listOf(hw("m", monday))), friday, monday).single()
-        assertEquals(Group.THIS_WEEK, item.group)
+        assertEquals(Group.NEXT_7_DAYS, item.group)
     }
 
     // ── next school day ──────────────────────────────────────────────
@@ -249,5 +249,32 @@ class NeedsYouRankingTest {
     @Test
     fun empty_input_is_empty() {
         assertTrue(NeedsYouRanking.build(NeedsYouRanking.Input(now = now, nextSchoolDay = today)).isEmpty())
+    }
+
+    @Test
+    fun the_seven_day_group_is_labelled_naeste_7_dage() {
+        // A hand-in 5 days out is often next week: the label must not say "Denne uge".
+        val sunday = LocalDateTime.of(2026, 12, 20, 10, 0)
+        val group = NeedsYouRanking.deadlineGroup(sunday.plusDays(5).withHour(23).withMinute(59), sunday)
+        assertEquals(Group.NEXT_7_DAYS, group)
+        assertEquals(dk.betterlectio.android.R.string.overview_group_next_7_days, NeedsYouRanking.groupLabelRes(Group.NEXT_7_DAYS))
+        assertEquals("Næste 7 dage", dk.betterlectio.android.support.ResXml.string("overview_group_next_7_days"))
+        assertEquals("Next 7 days", dk.betterlectio.android.support.ResXml.string("overview_group_next_7_days", "en"))
+    }
+
+    @Test
+    fun every_group_has_its_own_label() {
+        val labels = Group.entries.map { NeedsYouRanking.groupLabelRes(it) }
+        assertEquals(Group.entries.size, labels.toSet().size)
+        assertEquals(
+            listOf(
+                dk.betterlectio.android.R.string.overview_group_missing_cause,
+                dk.betterlectio.android.R.string.overview_group_overdue,
+                dk.betterlectio.android.R.string.overview_group_today,
+                dk.betterlectio.android.R.string.overview_group_tomorrow,
+                dk.betterlectio.android.R.string.overview_group_next_7_days,
+            ),
+            labels,
+        )
     }
 }

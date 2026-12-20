@@ -145,6 +145,18 @@ class MessageDraftStore internal constructor(
         storage.put(key, null)
     }
 
+    /**
+     * Drops every draft of every student and forgets the last owner, so a screen still open
+     * after the logout can't write under the old student. Explicit logout only
+     * (OfflineDataCleaner); a session expiry keeps drafts.
+     */
+    fun clearAllStudents() {
+        lastOwner = null
+        storage.keys()
+            .filter { it.startsWith("compose|") || it.startsWith("reply|") }
+            .forEach { storage.put(it, null) }
+    }
+
     /** Normalized thread ids that hold a reply draft (list "Kladde" marker). */
     fun threadsWithReplyDrafts(): Set<String> {
         val prefix = replyPrefix() ?: return emptySet()

@@ -447,15 +447,8 @@ private fun NeedsYouSection(
 }
 
 @Composable
-private fun groupLabel(group: NeedsYouRanking.Group): String = stringResource(
-    when (group) {
-        NeedsYouRanking.Group.MISSING_CAUSE -> R.string.overview_group_missing_cause
-        NeedsYouRanking.Group.OVERDUE -> R.string.overview_group_overdue
-        NeedsYouRanking.Group.TODAY -> R.string.overview_group_today
-        NeedsYouRanking.Group.TOMORROW -> R.string.overview_group_tomorrow
-        NeedsYouRanking.Group.THIS_WEEK -> R.string.overview_group_this_week
-    },
-)
+private fun groupLabel(group: NeedsYouRanking.Group): String =
+    stringResource(NeedsYouRanking.groupLabelRes(group))
 
 private fun shortDay(date: LocalDate, locale: Locale): String =
     "${date.dayOfWeek.getDisplayName(TextStyle.FULL, locale)} ${date.dayOfMonth}/${date.monthValue}"

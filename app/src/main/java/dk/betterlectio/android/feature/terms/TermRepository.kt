@@ -5,6 +5,7 @@ import dk.betterlectio.android.core.lectio.LectioClient
 import dk.betterlectio.android.core.lectio.session.SessionController
 import dk.betterlectio.android.core.result.AppError
 import dk.betterlectio.android.core.result.AppResult
+import dk.betterlectio.android.feature.demo.DemoData
 import org.jsoup.Jsoup
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -124,10 +125,8 @@ class TermRepository @Inject constructor(
     }
 
     companion object {
-        private val DEMO_TERMS = listOf(
-            SchoolTerm("2025", "2025/26", true),
-            SchoolTerm("2024", "2024/25", false),
-        )
+        /** The demo's years follow the calendar: the current school year is selected. */
+        private val DEMO_TERMS: List<SchoolTerm> get() = DemoData.schoolTerms()
 
         /** Cache keys (see the repositories) whose content depends on the selected year. */
         fun termScopedCachePrefixes(studentId: String): List<String> = listOf(

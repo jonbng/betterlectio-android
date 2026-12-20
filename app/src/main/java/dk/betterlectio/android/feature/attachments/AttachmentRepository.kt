@@ -121,7 +121,7 @@ class AttachmentRepository @Inject constructor(
             val n = stream.read(buf)
             if (n <= 0) ByteArray(0) else buf.copyOf(n)
         }
-        val nameFromCache = file.name.substringAfter(AttachmentCache.SEP, missingDelimiterValue = file.name)
+        val nameFromCache = AttachmentCache.storedName(file)
         val displayBase = preferredName.takeIf { it.isNotBlank() } ?: nameFromCache
         val mime = AttachmentMime.resolve(displayBase, null, header)
         val displayName = AttachmentMime.ensureExtension(

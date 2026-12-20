@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -42,7 +43,7 @@ object SessionResumeCopy {
     @Composable
     fun lifetimeTitle(headsUp: SessionLifetimePolicy.HeadsUp): String = when (headsUp) {
         is SessionLifetimePolicy.HeadsUp.DaysLeft ->
-            stringResource(R.string.session_lifetime_title_days, headsUp.days)
+            pluralStringResource(R.plurals.session_lifetime_title_days, headsUp.days, headsUp.days)
         SessionLifetimePolicy.HeadsUp.Soon -> stringResource(R.string.session_lifetime_title_soon)
     }
 }

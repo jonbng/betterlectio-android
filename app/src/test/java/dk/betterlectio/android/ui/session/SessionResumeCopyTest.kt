@@ -53,4 +53,16 @@ class SessionResumeCopyTest {
         )
         assertEquals(false, InPlaceLogin.completedProperties(resume, "s2")["resumed_in_place"])
     }
+
+    @Test
+    fun lifetime_title_is_a_plural_with_a_singular_day() {
+        val da = dk.betterlectio.android.support.ResXml.plurals("session_lifetime_title_days")!!
+        assertEquals("Lectio logger dig ud om ca. 1 dag", String.format(da.getValue("one"), 1))
+        assertEquals("Lectio logger dig ud om ca. 3 dage", String.format(da.getValue("other"), 3))
+        val en = dk.betterlectio.android.support.ResXml.plurals("session_lifetime_title_days", "en")!!
+        assertEquals("Lectio will sign you out in about 1 day", String.format(en.getValue("one"), 1))
+        assertEquals("Lectio will sign you out in about 3 days", String.format(en.getValue("other"), 3))
+        // No plain string left behind under the same name.
+        assertEquals(null, dk.betterlectio.android.support.ResXml.string("session_lifetime_title_days"))
+    }
 }

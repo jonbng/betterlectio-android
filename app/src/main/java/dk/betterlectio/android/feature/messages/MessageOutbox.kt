@@ -156,6 +156,15 @@ class MessageOutbox internal constructor(
         storage.putDurably(key, null)
     }
 
+    /**
+     * Forgets every record of every student. Explicit logout only (OfflineDataCleaner): a
+     * session expiry keeps the outbox so an unsure send can still be checked after re-login.
+     */
+    fun clearAllStudents() {
+        inFlight.clear()
+        storage.keys().filter { it.startsWith("outbox|") }.forEach { storage.putDurably(it, null) }
+    }
+
     /** An unresolved (sending or unknown) reply in [threadId], if any. */
     fun unresolvedReply(threadId: String): OutboxRecord? {
         val prefix = owner()?.let { "outbox|$it|reply|$threadId|" } ?: return null

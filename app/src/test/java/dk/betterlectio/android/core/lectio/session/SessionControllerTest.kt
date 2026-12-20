@@ -77,6 +77,7 @@ class SessionControllerTest {
     private lateinit var telemetry: RecordingTelemetry
     private lateinit var lastSchool: RecordingLastSchool
     private var offlineCleared = 0
+    private var logoutCleared = 0
     private var clock = 1_000_000L
 
     @Before
@@ -106,6 +107,7 @@ class SessionControllerTest {
         activityStore = activity,
         foregroundState = foreground,
         telemetry = telemetry,
+        clearOfflineDataOnLogout = { logoutCleared++ },
     )
 
     private fun storedLogin() {
@@ -156,6 +158,19 @@ class SessionControllerTest {
         assertEquals(AuthState.Authenticated(student), controller.authState.value)
         assertTrue(telemetry.calls.isEmpty())
         assertTrue(store.deletes.isEmpty())
+    }
+
+    @Test
+    fun only_an_explicit_logout_takes_the_drafts_wipe() {
+        val controller = controller()
+        controller.installSession(student, LectioCredentials(autologinkey = "K0", sessionId = "S0"))
+        controller.clearSession()
+        assertEquals(1, offlineCleared)
+        assertEquals(0, logoutCleared)
+        controller.installSession(student, LectioCredentials(autologinkey = "K0", sessionId = "S0"))
+        controller.clearSession(explicitLogout = true)
+        assertEquals(1, offlineCleared)
+        assertEquals(1, logoutCleared)
     }
 
     @Test

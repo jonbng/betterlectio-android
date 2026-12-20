@@ -2,6 +2,7 @@ package dk.betterlectio.android.feature.demo
 
 import dk.betterlectio.android.core.model.School
 import dk.betterlectio.android.core.util.LectioDateUtils
+import dk.betterlectio.android.core.util.TimeProvider
 import dk.betterlectio.android.feature.absence.AbsenceOverview
 import dk.betterlectio.android.feature.absence.AbsenceRegistration
 import dk.betterlectio.android.feature.absence.AbsenceTeamRow
@@ -29,6 +30,8 @@ import dk.betterlectio.android.feature.schedule.ScheduleDay
 import dk.betterlectio.android.feature.schedule.ScheduleEvent
 import dk.betterlectio.android.feature.schedule.ScheduleWeek
 import dk.betterlectio.android.feature.teams.ModuleStat
+import dk.betterlectio.android.feature.terms.SchoolTerm
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -125,7 +128,7 @@ object DemoData {
             id = "m1",
             topic = "Velkommen til BetterLectio demo",
             sender = "System",
-            dateChanged = LocalDateTime.now().minusHours(2),
+            dateChanged = TimeProvider.now().minusHours(2),
             folderId = MessageFolder.UNREAD.id,
             unread = true,
         ),
@@ -133,7 +136,7 @@ object DemoData {
             id = "m2",
             topic = "Aflevering i matematik udsat",
             sender = "Peter Rasmussen",
-            dateChanged = LocalDateTime.now().minusDays(1),
+            dateChanged = TimeProvider.now().minusDays(1),
             folderId = MessageFolder.INBOX.id,
             unread = false,
         ),
@@ -141,7 +144,7 @@ object DemoData {
             id = "m3",
             topic = "Ekskursion til Christiansborg fredag",
             sender = "Line Hansen",
-            dateChanged = LocalDateTime.now().minusDays(2),
+            dateChanged = TimeProvider.now().minusDays(2),
             folderId = MessageFolder.UNREAD.id,
             unread = true,
         ),
@@ -149,7 +152,7 @@ object DemoData {
             id = "m4",
             topic = "Ændret lokale i morgen: Dansk i 28",
             sender = "Astrid Madsen",
-            dateChanged = LocalDateTime.now().minusDays(3),
+            dateChanged = TimeProvider.now().minusDays(3),
             folderId = MessageFolder.INBOX.id,
             unread = false,
         ),
@@ -157,7 +160,7 @@ object DemoData {
             id = "m5",
             topic = "Husk idrætstøj tirsdag",
             sender = "Niels Christoffersen",
-            dateChanged = LocalDateTime.now().minusDays(4),
+            dateChanged = TimeProvider.now().minusDays(4),
             folderId = MessageFolder.INBOX.id,
             unread = false,
         ),
@@ -165,7 +168,7 @@ object DemoData {
             id = "m6",
             topic = "Studieretningsdag for 1.g",
             sender = "Studievejledningen",
-            dateChanged = LocalDateTime.now().minusDays(6),
+            dateChanged = TimeProvider.now().minusDays(6),
             folderId = MessageFolder.INBOX.id,
             unread = false,
         ),
@@ -173,7 +176,7 @@ object DemoData {
             id = "m7",
             topic = "Gruppeinddeling til kemirapport",
             sender = "Victor Jørgensen",
-            dateChanged = LocalDateTime.now().minusDays(8),
+            dateChanged = TimeProvider.now().minusDays(8),
             folderId = MessageFolder.INBOX.id,
             unread = false,
         ),
@@ -181,39 +184,93 @@ object DemoData {
             id = "m8",
             topic = "Fællessamling i hallen onsdag",
             sender = "Rektor",
-            dateChanged = LocalDateTime.now().minusDays(10),
+            dateChanged = TimeProvider.now().minusDays(10),
             folderId = MessageFolder.INBOX.id,
             unread = false,
         ),
     )
 
-    fun messageDetail(id: String) = MessageThreadDetail(
-        thread = messages.firstOrNull { it.id == id } ?: messages.first(),
-        entries = listOf(
-            ThreadEntry(
-                id = "e1",
-                topic = "Besked",
-                contentHtml = "<p>Dette er en <b>demo-besked</b>. Log ind med MitID for rigtige data.</p>" +
-                    "<p>Nedenfor er et indlejret billede (demo).</p>" +
-                    "<img src=\"https://picsum.photos/seed/msg-demo/640/280\" alt=\"Demo figur\"/>" +
-                    "<div class=\"message-attachements\"><a href=\"https://www.lectio.dk/demo.pdf\">Opgavesæt.pdf</a></div>",
-                senderName = "System",
-                sentAt = LocalDateTime.now().minusHours(2),
-                attachments = listOf(
-                    MessageAttachment("Opgavesæt.pdf", "https://www.lectio.dk/demo.pdf"),
-                    MessageAttachment("diagram.png", "https://picsum.photos/seed/betterlectio/640/360"),
-                ),
+    /** Each demo thread's own first message (body, and files where the topic has them). */
+    private data class DemoMessageBody(
+        val html: String,
+        val attachments: List<MessageAttachment> = emptyList(),
+        val receivers: List<String> = listOf("Demo Elev"),
+    )
+
+    private val messageBodies: Map<String, DemoMessageBody> = mapOf(
+        "m1" to DemoMessageBody(
+            html = "<p>Hej og velkommen! Det her er <b>demoen</b> af BetterLectio, så alt er opdigtet.</p>" +
+                "<p>Log ind med MitID for at se dine egne beskeder.</p>" +
+                "<img src=\"https://picsum.photos/seed/msg-demo/640/280\" alt=\"Demo figur\"/>",
+            attachments = listOf(
+                MessageAttachment("diagram.png", "https://picsum.photos/seed/betterlectio/640/360"),
             ),
         ),
-        receivers = listOf("Demo Elev", "Jens Jensen"),
+        "m2" to DemoMessageBody(
+            html = "<p>Hej 2c</p><p>Afleveringen i matematik er rykket en uge, så I får mere tid " +
+                "til opgave 4.12–4.18. Opgavesættet ligger her igen.</p><p>Mvh Peter</p>",
+            attachments = listOf(MessageAttachment("Opgavesæt.pdf", "https://www.lectio.dk/demo.pdf")),
+            receivers = listOf("2c Ma"),
+        ),
+        "m3" to DemoMessageBody(
+            html = "<p>Hej alle</p><p>På fredag tager vi på ekskursion til Christiansborg. Vi mødes " +
+                "ved hovedindgangen kl. 9.45. Husk sygesikringskort.</p><p>Line</p>",
+            receivers = listOf("2c HI"),
+        ),
+        "m4" to DemoMessageBody(
+            html = "<p>Dansk i morgen er flyttet til lokale 28. Ellers er alt som det plejer.</p><p>Astrid</p>",
+            receivers = listOf("2c DA"),
+        ),
+        "m5" to DemoMessageBody(
+            html = "<p>Vi skal være udenfor på tirsdag, så tag tøj med, der kan tåle lidt vejr.</p>",
+            receivers = listOf("2c id"),
+        ),
+        "m6" to DemoMessageBody(
+            html = "<p>Kære 1.g'ere</p><p>Torsdag er der studieretningsdag. Programmet kommer på " +
+                "forsiden i løbet af ugen.</p><p>Venlig hilsen Studievejledningen</p>",
+            receivers = listOf("Alle 1.g-elever"),
+        ),
+        "m7" to DemoMessageBody(
+            html = "<p>Grupperne til kemirapporten er lavet. I finder dem i dokumentet her.</p>",
+            attachments = listOf(MessageAttachment("Grupper kemi.pdf", "https://www.lectio.dk/demo-grupper.pdf")),
+            receivers = listOf("2c Ke"),
+        ),
+        "m8" to DemoMessageBody(
+            html = "<p>Onsdag kl. 11.30 er der fællessamling i hallen for hele skolen.</p><p>Rektor</p>",
+            receivers = listOf("Alle elever"),
+        ),
     )
+
+    fun messageDetail(id: String): MessageThreadDetail {
+        val thread = messages.firstOrNull { it.id == id } ?: messages.first()
+        val body = messageBodies[thread.id] ?: messageBodies.getValue("m1")
+        return MessageThreadDetail(
+            thread = thread,
+            entries = listOf(
+                ThreadEntry(
+                    id = "${thread.id}-e1",
+                    topic = thread.topic,
+                    contentHtml = body.html +
+                        if (body.attachments.isEmpty()) "" else body.attachments.joinToString(
+                            separator = "",
+                            prefix = "<div class=\"message-attachements\">",
+                            postfix = "</div>",
+                        ) { "<a href=\"${it.url}\">${it.name}</a>" },
+                    senderName = thread.sender,
+                    sentAt = thread.dateChanged,
+                    attachments = body.attachments,
+                ),
+            ),
+            receivers = body.receivers,
+        )
+    }
 
     val homework = listOf(
         HomeworkItem(
             id = "h1",
             note = "Læs kapitel 4 og løs opg. 1–5",
             activityTitle = "Matematik A",
-            date = LocalDate.now().plusDays(1),
+            date = TimeProvider.today().plusDays(1),
             team = "Ma A",
             href = "aktivitet/aktivitetforside.aspx?absid=demo-h1",
             detailHtml = null,
@@ -222,7 +279,7 @@ object DemoData {
             id = "h2",
             note = "Analyser digtet side 42–45",
             activityTitle = "Dansk A",
-            date = LocalDate.now().plusDays(2),
+            date = TimeProvider.today().plusDays(2),
             team = "Da A",
             href = "aktivitet/aktivitetforside.aspx?absid=demo-h2",
         ),
@@ -237,13 +294,19 @@ object DemoData {
         <ul><li>Medbring bog</li><li>Noter fra sidste gang</li></ul>
         """.trimIndent()
 
-    val assignments = listOf(
+    val assignments: List<AssignmentItem> get() = assignments(TimeProvider.now())
+
+    /** Each hand-in's week is the ISO week of its own deadline, as in Lectio. */
+    fun assignments(now: LocalDateTime): List<AssignmentItem> {
+        val waves = now.plusDays(5).withHour(23).withMinute(59).withSecond(0).withNano(0)
+        val essay = now.plusDays(12).withHour(12).withMinute(0).withSecond(0).withNano(0)
+        return listOf(
         AssignmentItem(
             id = "a1",
             title = "Rapport om bølger",
             team = "Fy B",
-            week = LectioDateUtils.isoWeek(),
-            deadline = LocalDateTime.now().plusDays(5).withHour(23).withMinute(59),
+            week = LectioDateUtils.isoWeek(waves.toLocalDate()),
+            deadline = waves,
             status = "Afventer",
             studentTime = 5.0,
             awaits = "Elev",
@@ -253,14 +316,15 @@ object DemoData {
             id = "a2",
             title = "Essay: modernisme",
             team = "Da A",
-            week = LectioDateUtils.isoWeek() + 1,
-            deadline = LocalDateTime.now().plusDays(12).withHour(12).withMinute(0),
+            week = LectioDateUtils.isoWeek(essay.toLocalDate()),
+            deadline = essay,
             status = "Afleveret",
             studentTime = 8.0,
             awaits = "Lærer",
             note = "",
         ),
-    )
+        )
+    }
 
     val gradesReport = GradesReport(
         columns = listOf(
@@ -342,105 +406,134 @@ object DemoData {
         alerts = emptyList(),
     )
 
-    val absence = AbsenceOverview(
-        teams = listOf(
-            AbsenceTeamRow(
-                team = "1x MA",
-                regularCurrentPercent = 0.02,
-                regularFinalPercent = 0.03,
-                assignmentCurrentPercent = 0.0,
-                assignmentFinalPercent = 0.0,
-            ),
-            AbsenceTeamRow(
-                team = "1x DA",
-                regularCurrentPercent = 0.05,
-                regularFinalPercent = 0.05,
-                assignmentCurrentPercent = 0.0,
-                assignmentFinalPercent = 0.0,
-            ),
-            AbsenceTeamRow(
-                team = "1x FY",
-                regularCurrentPercent = 0.12,
-                regularFinalPercent = 0.10,
-                assignmentCurrentPercent = 0.0,
-                assignmentFinalPercent = 0.0,
-            ),
-        ),
-        attendanceAbsencePercent = 0.045,
-        writtenAbsencePercent = 0.02,
-        registrations = listOf(
-            AbsenceRegistration(
-                id = "r-missing-1",
-                date = LocalDate.now().minusDays(10),
-                team = "1x MA",
-                cause = "",
-                status = "Fravær",
-                week = "10",
-                activityTitle = "1x MA • 1. modul",
-                percent = 1.0,
-                missingCause = true,
-                teacher = "MH",
-                room = "24",
-                dateTimeLabel = "08:10 til 09:00",
-                lessonTitle = "Demo lektion",
-            ),
-            AbsenceRegistration(
-                id = "r-missing-2",
-                date = LocalDate.now().minusDays(7),
-                team = "1x DA",
-                cause = "",
-                status = "Fravær",
-                week = "11",
-                activityTitle = "1x DA • 2. modul",
-                percent = 0.5,
-                missingCause = true,
-                teacher = "KA",
-                room = "12",
-                dateTimeLabel = "09:55 til 10:45",
-                lessonTitle = "Demo lektion",
-            ),
-            AbsenceRegistration(
-                id = "r1",
-                date = LocalDate.now().minusDays(20),
-                team = "1x FY",
-                cause = "Sygdom",
-                status = "Godskrevet",
-                week = "8",
-                activityTitle = "1x FY • 1. modul",
-                percent = 1.0,
-                note = "Feber",
-                teacher = "MH",
-                room = "24",
-                dateTimeLabel = "08:10 til 09:00",
-                lessonTitle = "Demo lektion",
-                isApproved = true,
-            ),
-            AbsenceRegistration(
-                id = "r2",
-                date = LocalDate.now().minusDays(15),
-                team = "1x EN",
-                cause = "Private forhold",
-                status = "Fravær",
-                week = "9",
-                activityTitle = "1x EN • 3. modul",
-                percent = 0.25,
-                note = "Lægebesøg",
-                teacher = "EN",
-                room = "08",
-                dateTimeLabel = "11:15 til 12:05",
-                lessonTitle = "Demo lektion",
-            ),
-        ),
-    )
+    val absence: AbsenceOverview get() = absence(TimeProvider.today())
 
-    val directory = listOf(
+    /**
+     * Absence on real lessons of the demo week: each registration sits on a school day, on a
+     * module that day has, with that lesson's team, teacher, room and times. So Skema, 'Brug
+     * for dig' and Registreringer all show the same lesson, date and week.
+     */
+    fun absence(today: LocalDate): AbsenceOverview {
+        fun registration(
+            id: String,
+            daysBack: Long,
+            module: Int,
+            percent: Double,
+            cause: String = "",
+            status: String = "Fravær",
+            note: String = "",
+            approved: Boolean = false,
+        ): AbsenceRegistration {
+            val date = schoolDayOnOrBefore(today.minusDays(daysBack))
+            val lessons = demoWeek[date.dayOfWeek.value - 1]
+            val lesson = lessons.firstOrNull { it.module == module } ?: lessons.last()
+            val (start, end) = moduleTimes[lesson.module]
+            return AbsenceRegistration(
+                id = id,
+                date = date,
+                team = lesson.team,
+                cause = cause,
+                status = status,
+                week = LectioDateUtils.isoWeek(date).toString(),
+                activityTitle = "${lesson.team} • ${lesson.module + 1}. modul",
+                percent = percent,
+                note = note,
+                missingCause = cause.isBlank(),
+                teacher = initials(lesson.teacher),
+                room = lesson.room,
+                dateTimeLabel = "${date.dayOfMonth}/${date.monthValue}-${date.year} " +
+                    "${clock(start)} til ${clock(end)}",
+                lessonTitle = lesson.title,
+                isApproved = approved,
+            )
+        }
+        return AbsenceOverview(
+            teams = listOf(
+                AbsenceTeamRow(
+                    team = "2c Ma",
+                    regularCurrentPercent = 0.02,
+                    regularFinalPercent = 0.03,
+                    assignmentCurrentPercent = 0.0,
+                    assignmentFinalPercent = 0.0,
+                ),
+                AbsenceTeamRow(
+                    team = "2c DA",
+                    regularCurrentPercent = 0.05,
+                    regularFinalPercent = 0.05,
+                    assignmentCurrentPercent = 0.0,
+                    assignmentFinalPercent = 0.0,
+                ),
+                AbsenceTeamRow(
+                    team = "2c Ke",
+                    regularCurrentPercent = 0.12,
+                    regularFinalPercent = 0.10,
+                    assignmentCurrentPercent = 0.0,
+                    assignmentFinalPercent = 0.0,
+                ),
+            ),
+            attendanceAbsencePercent = 0.045,
+            writtenAbsencePercent = 0.02,
+            registrations = listOf(
+                registration("r-missing-1", daysBack = 10, module = 0, percent = 1.0),
+                registration("r-missing-2", daysBack = 7, module = 1, percent = 0.5),
+                registration(
+                    "r1", daysBack = 20, module = 0, percent = 1.0,
+                    cause = "Sygdom", status = "Godskrevet", note = "Feber", approved = true,
+                ),
+                registration(
+                    "r2", daysBack = 15, module = 2, percent = 0.25,
+                    cause = "Private forhold", note = "Lægebesøg",
+                ),
+            ),
+        )
+    }
+
+    /** [date] itself on a weekday, else the Friday before it. */
+    internal fun schoolDayOnOrBefore(date: LocalDate): LocalDate = when (date.dayOfWeek) {
+        DayOfWeek.SATURDAY -> date.minusDays(1)
+        DayOfWeek.SUNDAY -> date.minusDays(2)
+        else -> date
+    }
+
+    private fun clock(time: LocalTime): String = "%02d:%02d".format(java.util.Locale.ROOT, time.hour, time.minute)
+
+    private fun initials(name: String): String =
+        name.split(' ').filter { it.isNotBlank() }.joinToString("") { it.take(1).uppercase() }
+
+    /** Lectio's year dropdown: the current school year (from 1 August) and the one before. */
+    fun schoolTerms(today: LocalDate = TimeProvider.today()): List<SchoolTerm> {
+        val startYear = if (today.monthValue >= 8) today.year else today.year - 1
+        return (0..1).map { back ->
+            val year = startYear - back
+            SchoolTerm(
+                id = year.toString(),
+                name = String.format(java.util.Locale.ROOT, "%d/%02d", year, (year + 1) % 100),
+                selected = back == 0,
+            )
+        }
+    }
+
+    /** Every teacher of the demo week, in order of first lesson. Ids `T1`, `T2`, … */
+    private val demoTeachers: List<Pair<String, String>> by lazy {
+        demoWeek.flatten().map { it.teacher }.distinct().mapIndexed { i, name -> "T${i + 1}" to name }
+    }
+
+    private fun teacherId(name: String): String =
+        demoTeachers.firstOrNull { it.second == name }?.first ?: "T1"
+
+    val directory: List<DirectoryEntity> get() = directoryStudentsAndPlaces.take(1) +
+        demoTeachers.map { (id, name) ->
+            DirectoryEntity(
+                id, name, DirectoryEntityKind.TEACHER,
+                demoWeek.flatten().first { it.teacher == name }.title,
+                avatarUrl = "https://www.gravatar.com/avatar/${id.drop(1).padStart(2, '0').repeat(16)}?d=identicon&s=128",
+            )
+        } + directoryStudentsAndPlaces.drop(1)
+
+    private val directoryStudentsAndPlaces = listOf(
         DirectoryEntity(
             "S1", "Demo Elev", DirectoryEntityKind.STUDENT, "3x",
             avatarUrl = "https://www.gravatar.com/avatar/11111111111111111111111111111111?d=identicon&s=128",
-        ),
-        DirectoryEntity(
-            "T1", "Jens Jensen", DirectoryEntityKind.TEACHER, "Matematik",
-            avatarUrl = "https://www.gravatar.com/avatar/22222222222222222222222222222222?d=identicon&s=128",
         ),
         DirectoryEntity("SC1", "3x", DirectoryEntityKind.CLASS, null),
         DirectoryEntity("RO1", "201", DirectoryEntityKind.ROOM, "Bygning A"),
@@ -480,9 +573,10 @@ object DemoData {
             LessonContentBlock("note", "Husk bog.", isHomework = false),
         ),
         participants = listOf(
+            // The lesson's own teacher, so the sheet and its participants agree.
             LessonParticipant(
-                id = "T1",
-                name = "Jens Jensen",
+                id = teacherId(event.teacher.orEmpty()),
+                name = event.teacher?.takeIf { it.isNotBlank() } ?: demoTeachers.first().second,
                 role = "Lærer",
                 kind = DirectoryEntityKind.TEACHER,
             ),

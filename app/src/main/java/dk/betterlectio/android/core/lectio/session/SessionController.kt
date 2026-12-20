@@ -44,6 +44,8 @@ class SessionController internal constructor(
     private val activityStore: SessionActivityStore,
     private val foregroundState: AppForegroundState,
     private val telemetry: SessionTelemetry,
+    /** An explicit logout: [clearOfflineData] plus message drafts and the outbox. */
+    private val clearOfflineDataOnLogout: () -> Unit = clearOfflineData,
 ) {
     @Inject
     constructor(
@@ -58,12 +60,13 @@ class SessionController internal constructor(
     ) : this(
         credentialStore,
         sessionEvents,
-        offlineDataCleaner::clearAll,
+        { offlineDataCleaner.clearAll(includeDrafts = false) },
         externalWiper,
         lastSchoolStore,
         activityStore,
         foregroundState,
         telemetry,
+        { offlineDataCleaner.clearAll(includeDrafts = true) },
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -265,7 +268,11 @@ class SessionController internal constructor(
         _authState.value = AuthState.Authenticated(demo)
     }
 
-    fun clearSession(keepStudentProfile: Boolean = false) {
+    /**
+     * @param explicitLogout the student chose to log out: drafts and the outbox are wiped too.
+     * A session loss leaves it false, so what they typed survives the re-login.
+     */
+    fun clearSession(keepStudentProfile: Boolean = false, explicitLogout: Boolean = false) {
         sessionEvents.bumpSessionGeneration()
         val student = credentialStore.loadStudent()
         if (student != null && !student.isDemo) {
@@ -275,7 +282,7 @@ class SessionController internal constructor(
         if (!keepStudentProfile) {
             credentialStore.deleteStudent()
         }
-        clearOfflineData()
+        if (explicitLogout) clearOfflineDataOnLogout() else clearOfflineData()
         _authState.value = AuthState.Unauthenticated
     }
 

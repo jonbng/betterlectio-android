@@ -1,5 +1,7 @@
 package dk.betterlectio.android.feature.forside
 
+import androidx.annotation.StringRes
+import dk.betterlectio.android.R
 import dk.betterlectio.android.feature.schedule.EventStatus
 import dk.betterlectio.android.feature.schedule.PrivateEventIds
 import dk.betterlectio.android.feature.schedule.ScheduleEvent
@@ -14,7 +16,7 @@ import java.time.temporal.ChronoUnit
  * absence cause, overdue and upcoming hand-ins, and unticked homework for the next
  * school day. Pure (no Android, no I/O) so every rule is unit-tested.
  *
- * Ranking: group (Mangler årsag → Overskredet → I dag → I morgen → Denne uge), then the
+ * Ranking: group (Mangler årsag → Overskredet → I dag → I morgen → Næste 7 dage), then the
  * due time (oldest/soonest first), then absence → hand-in → homework, then the title.
  * The extension and iOS use the same groups and Danish words.
  */
@@ -35,7 +37,21 @@ object NeedsYouRanking {
     /** From this many lessons without a cause they collapse into one row. */
     const val ABSENCE_SUMMARY_THRESHOLD = 3
 
-    enum class Group { MISSING_CAUSE, OVERDUE, TODAY, TOMORROW, THIS_WEEK }
+    /**
+     * [NEXT_7_DAYS] is the rest of the 7-day lookahead, which often crosses into next week,
+     * so its label says "Næste 7 dage" rather than "Denne uge".
+     */
+    enum class Group { MISSING_CAUSE, OVERDUE, TODAY, TOMORROW, NEXT_7_DAYS }
+
+    /** The group heading shown in the header (string resource id). */
+    @StringRes
+    fun groupLabelRes(group: Group): Int = when (group) {
+        Group.MISSING_CAUSE -> R.string.overview_group_missing_cause
+        Group.OVERDUE -> R.string.overview_group_overdue
+        Group.TODAY -> R.string.overview_group_today
+        Group.TOMORROW -> R.string.overview_group_tomorrow
+        Group.NEXT_7_DAYS -> R.string.overview_group_next_7_days
+    }
 
     enum class Kind { ABSENCE, ASSIGNMENT, HOMEWORK }
 
@@ -177,7 +193,7 @@ object NeedsYouRanking {
         return when {
             days <= 0L -> Group.TODAY
             days == 1L -> Group.TOMORROW
-            days <= DEADLINE_LOOKAHEAD_DAYS -> Group.THIS_WEEK
+            days <= DEADLINE_LOOKAHEAD_DAYS -> Group.NEXT_7_DAYS
             else -> null
         }
     }
@@ -232,7 +248,7 @@ object NeedsYouRanking {
         return when {
             days <= 0L -> Group.TODAY
             days == 1L -> Group.TOMORROW
-            else -> Group.THIS_WEEK
+            else -> Group.NEXT_7_DAYS
         }
     }
 

@@ -39,7 +39,12 @@ class BetterLectioApp : Application(), SingletonImageLoader.Factory {
         // Plant trees on the first opportunity after injection — see plantLogging().
         // restore() is called from MainActivity to ensure injection is ready.
 
-        if (!BuildConfig.ADMIN_BUILD && BuildConfig.POSTHOG_API_KEY.isNotBlank()) {
+        val analytics = PostHogGate.setup(
+            adminBuild = BuildConfig.ADMIN_BUILD,
+            debugBuild = BuildConfig.DEBUG,
+            apiKey = BuildConfig.POSTHOG_API_KEY,
+        )
+        if (analytics == PostHogGate.Setup.ENABLED) {
             val posthogConfig = PostHogAndroidConfig(
                 apiKey = BuildConfig.POSTHOG_API_KEY,
                 host = BuildConfig.POSTHOG_HOST,
@@ -72,14 +77,20 @@ class BetterLectioApp : Application(), SingletonImageLoader.Factory {
             }
             PostHogAndroid.setup(this, posthogConfig)
             dk.betterlectio.android.core.analytics.AppAnalytics.configure(this)
-        } else if (!BuildConfig.ADMIN_BUILD && BuildConfig.DEBUG) {
-            Timber.w(
-                "PostHog disabled: POSTHOG_API_KEY empty. " +
-                    "Set posthog.apiKey in local.properties or POSTHOG_API_KEY env.",
-            )
         }
 
         plantLogging()
+        // After plantLogging so the debug tree prints it. Every AppAnalytics call is a no-op
+        // while PostHog isn't set up.
+        when (analytics) {
+            PostHogGate.Setup.SKIPPED_DEBUG ->
+                Timber.i("PostHog off in debug builds: nothing from this build reaches prod analytics.")
+            PostHogGate.Setup.SKIPPED_NO_KEY -> Timber.w(
+                "PostHog disabled: POSTHOG_API_KEY empty. " +
+                    "Set posthog.apiKey in local.properties or POSTHOG_API_KEY env.",
+            )
+            PostHogGate.Setup.ENABLED, PostHogGate.Setup.SKIPPED_ADMIN -> Unit
+        }
     }
 
     /**
@@ -165,5 +176,21 @@ class BetterLectioApp : Application(), SingletonImageLoader.Factory {
 
         fun isInProductSample(event: PostHogEvent): Boolean =
             Math.floorMod(event.distinctId.hashCode(), 10) == 0
+    }
+}
+
+/** Whether this build talks to PostHog, and why not. Pure, so it is unit-tested. */
+internal object PostHogGate {
+    enum class Setup { ENABLED, SKIPPED_ADMIN, SKIPPED_DEBUG, SKIPPED_NO_KEY }
+
+    /**
+     * Debug builds never set PostHog up: a `-debug` install on a developer's phone must not
+     * post to the production project. The admin build has its own analytics rules.
+     */
+    fun setup(adminBuild: Boolean, debugBuild: Boolean, apiKey: String): Setup = when {
+        adminBuild -> Setup.SKIPPED_ADMIN
+        debugBuild -> Setup.SKIPPED_DEBUG
+        apiKey.isBlank() -> Setup.SKIPPED_NO_KEY
+        else -> Setup.ENABLED
     }
 }
