@@ -43,21 +43,54 @@ class ParseHealthCorpusTest {
     @Test
     fun every_fixture_passes_its_contract_or_matches_expectHealth() {
         val bad = mutableListOf<String>()
+        val reasonNotesSeen = mutableSetOf<String>()
+        val resilientSeen = mutableSetOf<String>()
         for (entry in RadarCorpus.judged) {
             val verdict = RadarCorpus.judge(entry)
             val expect = entry.expectHealth
             when {
                 expect == null || expect.result == "ok" ->
                     if (!verdict.isOk) bad += "$entry: expected ok, got ${verdict.describe()}"
-                else -> {
-                    if (verdict.isOk) bad += "$entry: expected a failure, got ok"
-                    if (expect.reason != null && verdict.reason != expect.reason) {
-                        bad += "$entry: expected reason ${expect.reason}, got ${verdict.reason}"
+                expect.result != "fail" -> bad += "$entry: unknown expectHealth result ${expect.result}"
+                verdict.isOk -> {
+                    val note = RESILIENT_TO_FAIL_FIXTURE[entry.fixture]
+                    if (note == null) {
+                        bad += "$entry: expected a failure, got ok"
+                    } else {
+                        resilientSeen += entry.fixture
+                        // Ok is only right if the Android parse really is intact: exactly the
+                        // same model as on the real page the fixture was derived from.
+                        val base = RadarCorpus.judged.firstOrNull { it.fixture == entry.derivedFrom }
+                        val counts = RadarCorpus.RUNNERS.getValue(entry.page).parse(entry.html, entry).counts
+                        when {
+                            base == null -> bad += "$entry: judged ok, but derivedFrom ${entry.derivedFrom} is not a judged fixture"
+                            counts.any { it == 0 } -> bad += "$entry: judged ok with an empty parse ($counts); $note"
+                            RadarCorpus.model(entry) != RadarCorpus.model(base) ->
+                                bad += "$entry: judged ok but the parse differs from ${base.fixture}; $note"
+                        }
                     }
+                }
+                expect.reason != null && verdict.reason != expect.reason -> {
+                    val note = REASON_DIFFERS[entry.fixture]
+                    if (note == null) bad += "$entry: expected reason ${expect.reason}, got ${verdict.describe()}"
+                    else reasonNotesSeen += entry.fixture
                 }
             }
         }
+        val staleNotes = REASON_DIFFERS.keys - reasonNotesSeen
+        assertTrue("REASON_DIFFERS no longer needed, remove: $staleNotes", staleNotes.isEmpty())
+        val staleResilient = RESILIENT_TO_FAIL_FIXTURE.keys - resilientSeen
+        assertTrue("RESILIENT_TO_FAIL_FIXTURE no longer judged ok, remove: $staleResilient", staleResilient.isEmpty())
         assertTrue(failures(bad), bad.isEmpty())
+    }
+
+    @Test
+    fun adversarial_fixtures_are_judged() {
+        val fail = RadarCorpus.judged.filter { it.expectsFailure }
+        assertTrue("too few adversarial fixtures: $fail", fail.size >= 4)
+        assertTrue("adversarial fixtures are synthetic", fail.none { it.isReal })
+        val caught = fail.filter { !RadarCorpus.judge(it).isOk }
+        assertTrue("no adversarial fixture caught: $fail", caught.isNotEmpty())
     }
 
     @Test
@@ -317,6 +350,33 @@ class ParseHealthCorpusTest {
 
     private fun ParserRunVerdict.describe() =
         "${outcome.wire}/${source?.wire}/${reason} rows=$rows native=$nativeRows"
+
+    private companion object {
+        /**
+         * fixture → note: an `expectHealth: fail` fixture the Android radar
+         * catches, but under another reason code than the manifest's (SCHEMA.md:
+         * platforms with other codes compare `result` only). Still asserted not
+         * healthy; an entry that stops being needed fails as stale.
+         */
+        val REASON_DIFFERS: Map<String, String> = emptyMap()
+
+        /**
+         * fixture → note: an `expectHealth: fail` fixture whose markup change the
+         * Android parser reads through a fallback, so the page is not broken on
+         * Android and `ok` is the right verdict (a failure here would be a false
+         * alarm). Accepted only while the parse is intact: the same parsed model as
+         * the real page it was derived from; the matching in-test mutations below
+         * are `breaks = false` for the same reason.
+         */
+        val RESILIENT_TO_FAIL_FIXTURE: Map<String, String> = mapOf(
+            "fixtures/grades-report/24.092-synthetic-adversarial-table-id.html" to
+                "GradeParser falls back to any table id containing \"Karakter\" (karakterView_GradeGrid still has it)",
+            "fixtures/opgaver-list/24.092-synthetic-adversarial-table-id.html" to
+                "AssignmentParser falls back to the page's first table, which is the assignment table here",
+            "fixtures/fravaer-overview/24.092-synthetic-adversarial-header.html" to
+                "AbsenceParser.parseOverview finds the hold table by id; \"Periode (ny)\"/\"Opgjort (ny)\" still match its header checks",
+        )
+    }
 }
 
 private val RadarLayout.hasContract: Boolean

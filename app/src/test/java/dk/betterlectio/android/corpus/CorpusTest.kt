@@ -58,7 +58,19 @@ class CorpusTest {
         javaClass.classLoader!!.getResourceAsStream("test-corpus/$path")?.readBytes()
             ?: error("missing test-corpus/$path")
 
-    private class Entry(val page: String, val fixture: String, val golden: String, val capturedAt: LocalDateTime)
+    /**
+     * [expectHealth] is the manifest's `expectHealth.result` (absent = "ok").
+     * A "fail" fixture is adversarial: its golden is the extension's degraded
+     * parse of a broken page, not truth, so it is never compared (SCHEMA.md).
+     */
+    private class Entry(
+        val page: String,
+        val fixture: String,
+        val golden: String,
+        val capturedAt: LocalDateTime,
+        val kind: String,
+        val expectHealth: String,
+    )
 
     private fun entries(): List<Entry> {
         val manifest = json.parseToJsonElement(resource("manifest.json")).jsonObject
@@ -68,6 +80,8 @@ class CorpusTest {
                 fixture = e["fixture"]!!.jsonPrimitive.content,
                 golden = e["golden"]!!.jsonPrimitive.content,
                 capturedAt = LocalDateTime.parse(e["capturedAt"]!!.jsonPrimitive.content),
+                kind = e["kind"]?.jsonPrimitive?.contentOrNull ?: "real",
+                expectHealth = (e["expectHealth"] as? JsonObject)?.get("result")?.jsonPrimitive?.content ?: "ok",
             )
         }
     }
@@ -79,11 +93,17 @@ class CorpusTest {
         val comparedPages = mutableSetOf<String>()
         val goldenGapsSeen = mutableSetOf<Pair<String, String>>()
         val knownDiffsSeen = mutableSetOf<Pair<String, String>>()
+        var missingCauseRegisteredSeen = 0
         val report = StringBuilder()
         var compared = 0
+        val skippedFail = mutableListOf<String>()
 
         for (entry in entries()) {
             if (entry.page !in PAGES) continue
+            if (entry.expectHealth == "fail") {
+                skippedFail += entry.fixture
+                continue
+            }
             val html = resource(entry.fixture)
             val golden = json.parseToJsonElement(resource(entry.golden)).jsonObject["model"]!!
             val reference = entry.capturedAt.toLocalDate()
@@ -104,9 +124,11 @@ class CorpusTest {
             val diffs = raw.filter { d ->
                 val gap = GOLDEN_GAPS[entry.page]?.containsKey(d.field) == true && d.expected is JsonNull && d.actual !is JsonNull
                 val known = KNOWN_DIFFS[entry.fixture]?.get(d.path)?.matches(d) == true
+                val missingCauseRegistered = entry.page == "fravaer-aarsager" && isMissingCauseRegistered(d, expected)
                 if (gap) goldenGapsSeen += entry.page to d.field
                 if (known) knownDiffsSeen += entry.fixture to d.path
-                !gap && !known
+                if (missingCauseRegistered) missingCauseRegisteredSeen++
+                !gap && !known && !missingCauseRegistered
             }.map { it.message }
             raw.forEach { report.append(entry.fixture).append(' ').append(it.message).append('\n') }
             val reason = EXPECTED_FAILURES[entry.fixture]
@@ -122,8 +144,11 @@ class CorpusTest {
             java.io.File("build/corpus-diffs.txt").writeText(report.toString())
         }
         assertTrue("no corpus fixtures compared", compared > 0)
+        val failWithReason = skippedFail.filter { it in EXPECTED_FAILURES }
+        assertTrue("fail fixtures are never compared, drop them from EXPECTED_FAILURES: $failWithReason", failWithReason.isEmpty())
         val staleGaps = GOLDEN_GAPS.flatMap { (page, fields) -> fields.keys.map { page to it } } - goldenGapsSeen
         assertTrue("GOLDEN_GAPS no longer occur, remove them: $staleGaps", staleGaps.isEmpty())
+        assertTrue("the missing-cause registeredDate divergence no longer occurs, remove isMissingCauseRegistered", missingCauseRegisteredSeen > 0)
         val staleKnown = KNOWN_DIFFS.flatMap { (fixture, paths) -> paths.keys.map { fixture to it } } - knownDiffsSeen
         assertTrue("KNOWN_DIFFS no longer occur, remove them: $staleKnown", staleKnown.isEmpty())
         assertEquals("every Android-parsed corpus page is compared", PAGES, comparedPages)
@@ -132,6 +157,37 @@ class CorpusTest {
             "expected failures now pass, remove them from EXPECTED_FAILURES:\n" + unexpectedPasses.joinToString("\n"),
             unexpectedPasses.isEmpty(),
         )
+    }
+
+    /**
+     * The manifest's `kind`/`expectHealth` contract (SCHEMA.md): real entries
+     * never carry expectHealth, synthetic ones always do, and only synthetic
+     * entries may expect a failure. The comparison above relies on it.
+     */
+    @Test
+    fun manifest_kinds_and_expectHealth_are_consistent() {
+        val manifest = json.parseToJsonElement(resource("manifest.json")).jsonObject
+        val bad = mutableListOf<String>()
+        var synthetic = 0
+        var fail = 0
+        for (e in manifest["entries"]!!.jsonArray.map { it.jsonObject }) {
+            val fixture = e["fixture"]!!.jsonPrimitive.content
+            val kind = e["kind"]?.jsonPrimitive?.contentOrNull ?: "real"
+            val expect = e["expectHealth"] as? JsonObject
+            val result = expect?.get("result")?.jsonPrimitive?.content
+            when (kind) {
+                "real" -> if (expect != null) bad += "$fixture: real entry carries expectHealth"
+                "synthetic" -> {
+                    synthetic++
+                    if (result !in setOf("ok", "fail")) bad += "$fixture: synthetic entry needs expectHealth ok|fail, got $result"
+                }
+                else -> bad += "$fixture: unknown kind $kind"
+            }
+            if (result == "fail") fail++
+        }
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+        assertTrue("synthetic fixtures: $synthetic", synthetic >= 10)
+        assertTrue("fail fixtures: $fail", fail >= 4)
     }
 
     /** 7 of the corpus' 8 pages; `forside` has no Android parser (the app has no Lectio front page). */
@@ -364,6 +420,20 @@ class CorpusTest {
                 })
             }
         }
+    }
+
+    /**
+     * Accepted divergence on any fravær-årsager fixture: the extension keeps a
+     * "(Mangler årsag)" row only in missingReasons and drops its Registreret
+     * cell, while Android reads the date from the registered table. Only
+     * `$[i].registeredDate` with golden null, an Android date, and golden
+     * record `i` a missing-reason row; it must occur somewhere (not stale).
+     */
+    private fun isMissingCauseRegistered(d: Diff, expected: JsonElement): Boolean {
+        val i = Regex("""^\$\[(\d+)]\.registeredDate$""").find(d.path)?.groupValues?.get(1)?.toInt() ?: return false
+        val record = (expected as? JsonArray)?.getOrNull(i) as? JsonObject ?: return false
+        return d.expected is JsonNull && (d.actual as? JsonPrimitive)?.isString == true &&
+            record["missingCause"]?.jsonPrimitive?.booleanOrNull == true
     }
 
     private fun assertNewestFirst(dates: List<LocalDate?>) {
@@ -716,24 +786,19 @@ class CorpusTest {
          * Paths index the compared (sorted) lists; a stale entry fails the test.
          */
         private val KNOWN_DIFFS: Map<String, Map<String, KnownDiff>> = run {
-            val missingCauseRegistered = "the extension keeps a (Mangler årsag) row only in missingReasons and drops " +
-                "its Registreret cell; Android reads the date from the registered table"
             val otherContent = "the golden has no slot for the tooltip's \"Øvrigt indhold:\" section; " +
                 "Android shows it as the lesson note (iOS parity)"
             val examNote = "Android bug: ScheduleParser ends the Note: section at the \"Lokale:\" line inside it " +
                 "and drops the Elever/date lines (follow-up, ScheduleParser.parseTooltip)"
+            val roomWithTitle = KnownDiff(
+                "UB-Refo UB-Fipad - Muluva: Fukezoso mavonu",
+                "UB-Refo UB-Fipad",
+                "golden bug: the extension appends the activity title (\" - Muluva: …\") to the room",
+            )
             mapOf(
-                "fixtures/fravaer-aarsager/24.092-real.html" to mapOf(
-                    "$[7].registeredDate" to KnownDiff(null, "2026-12-08", missingCauseRegistered),
-                    "$[15].registeredDate" to KnownDiff(null, "2026-12-08", missingCauseRegistered),
-                ),
-                "fixtures/lektier/24.092-real.html" to mapOf(
-                    "$[3].room" to KnownDiff(
-                        "UB-Refo UB-Fipad - Muluva: Fukezoso mavonu",
-                        "UB-Refo UB-Fipad",
-                        "golden bug: the extension appends the activity title (\" - Muluva: …\") to the room",
-                    ),
-                ),
+                "fixtures/lektier/24.092-real.html" to mapOf("$[3].room" to roomWithTitle),
+                // Derived from 24.092-real, moved across New Year: the same row, the same golden bug.
+                "fixtures/lektier/24.092-synthetic-newyear.html" to mapOf("$[3].room" to roomWithTitle),
                 "fixtures/schedule-week/24.092-real-7day.html" to mapOf(
                     "$.lessons[2].note" to KnownDiff(null, "- Buzodozunedu - Itog, obudu", otherContent),
                     "$.lessons[9].note" to KnownDiff(null, "- Soz 36-39 Rufugulumu", otherContent),
@@ -748,7 +813,27 @@ class CorpusTest {
                         examNote,
                     ),
                 ),
+                // 24.092-real-7day moved to ISO week 1 2027: the same lessons, the same divergences.
+                "fixtures/schedule-week/24.092-synthetic-w01.html" to mapOf(
+                    "$.lessons[2].note" to KnownDiff(null, "- Buzodozunedu - Itog, obudu", otherContent),
+                    "$.lessons[9].note" to KnownDiff(null, "- Soz 36-39 Rufugulumu", otherContent),
+                    "$.lessons[15].note" to KnownDiff(
+                        "Skriftlig prøve i 2v En\nElever: Laz Posok Kepuzufufa Butok(k) (2v 18)\nd. 7/1-2027 09:00 til 15:00",
+                        "Skriftlig prøve i 2v En",
+                        examNote,
+                    ),
+                    "$.lessons[18].note" to KnownDiff(
+                        "Skriftlig prøve i 2v Ma\nElever: Laz Posok Kepuzufufa Butok(k) (2v 18)\nd. 8/1-2027 09:00 til 14:00",
+                        "Skriftlig prøve i 2v Ma",
+                        examNote,
+                    ),
+                ),
                 "fixtures/schedule-week/24.092-real-w51.html" to mapOf(
+                    "$.lessons[5].note" to KnownDiff(null, "- Sos 44-49 si ikke-sonure", otherContent),
+                    "$.lessons[16].note" to KnownDiff(null, "- Sos 50-52 si vabud sele", otherContent),
+                ),
+                // 24.092-real-w51 moved to ISO week 53 (28/12-2026 to 1/1-2027).
+                "fixtures/schedule-week/24.092-synthetic-w53.html" to mapOf(
                     "$.lessons[5].note" to KnownDiff(null, "- Sos 44-49 si ikke-sonure", otherContent),
                     "$.lessons[16].note" to KnownDiff(null, "- Sos 50-52 si vabud sele", otherContent),
                 ),
