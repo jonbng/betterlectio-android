@@ -1,20 +1,14 @@
 [
   {
     "version": "1.0.9",
-    "date": "",
+    "date": "2026-12-22",
     "bullets": [
-      "Du bliver logget ud meget sjældnere, og sker det alligevel, lander du lige der, hvor du var",
-      "Når du logger ind med MitID-appen, ryger du direkte tilbage til BetterLectio",
-      "Fravær: sæt din egen grænse, se hvor meget plads du har tilbage, og skriv årsager direkte i appen",
-      "Beskeder gemmes som kladde, og du kan se, om de rent faktisk blev sendt",
-      "Ny knap på opgaver: \"Aflever i Lectio\" åbner afleveringen direkte",
-      "Slut med notifikationer om ting, der skete for uger siden. Til gengæld får du besked, når en aflyst time er tilbage på skemaet",
-      "Har du lektiepåmindelsen slået til, får du også besked, når der kommer en ny lektie til i morgen",
-      "Nyt overblik øverst i skemaet: hvad der sker nu, hvad der kræver din opmærksomhed, og nyt fra skolen",
-      "Private aftaler i skemaet med rigtige dato- og tidsvælgere",
-      "Indstillinger viser nu, hvis notifikationer er slået fra på telefonen, og hjælper dig med at slå dem til",
-      "Beskeder: åbn mapperne for dine hold og grupper, ligesom i Lectio",
-      "Dokumenter: se og hent dine holds dokumenter direkte i appen"
+      "Du bliver logget ud meget sjældnere, og MitID sender dig direkte tilbage til appen",
+      "Beskeder gemmes som kladde, mapperne virker, og du kan se, om beskeden faktisk blev sendt",
+      "Nyt overblik øverst i skemaet: hvad der sker nu, og hvad der kræver din opmærksomhed",
+      "Fravær: sæt din egen grænse, se hvor meget plads du har tilbage, og skriv årsager i appen",
+      "Nyt under Mere: se og hent dine holds dokumenter",
+      "Slut med notifikationer om ting, der skete for uger siden"
     ]
   },
   {
